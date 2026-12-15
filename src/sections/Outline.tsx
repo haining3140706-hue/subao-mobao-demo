@@ -1,0 +1,541 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  ListTree, Sparkles, Plus, Lightbulb, Check,
+  PenLine, BookUp, FileStack, Download, Square, PlayCircle,
+  ChevronRight, ArrowRight, ArrowUp, ArrowDown, Trash2,
+} from 'lucide-react'
+import { chapters as seedChapters } from '@/data/mock'
+import { useDemo } from '@/store/demo'
+import { composeModeMeta } from '@/data/composeModes'
+import { downloadText } from '@/lib/deliverables'
+import type { ComposeMode } from '@/types'
+import Modal from '@/components/Modal'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+
+type WriteMode = 'theme' | 'reference' | 'outline'
+
+const writeModes: { id: WriteMode; name: string; desc: string; icon: typeof PenLine; compose: ComposeMode }[] = [
+  { id: 'theme', name: '输入主题生成', desc: '描述成书主题，AI 结合已导入素材生成大纲并创作', icon: PenLine, compose: 'create' },
+  { id: 'reference', name: '参考书稿写作', desc: '上传参考书稿，AI 辅助润色、衔接与扩充', icon: BookUp, compose: 'assist' },
+  { id: 'outline', name: '基于大纲写作', desc: '已有大纲与成熟稿件，整理体例后直接成书', icon: FileStack, compose: 'original' },
+]
+
+const buildOutlineText = (bookTitle: string) => `《${bookTitle}》作品大纲
+
+前言  巷子不怕老
+——说明稿件时间跨度（1988—2024）与“真实素材优先”的整理原则
+
+第一章  巷陌光阴
+1.1 观前街的清晨：老字号的第一炉蟹壳黄（1992）
+1.2 平江路记事：一条古巷的三十年（1996）
+1.3 山塘夜泊：水巷人家的灯火（1998）
+本章导读：从晨雾到灯火，古巷是苏州最深的家底。
+
+第二章  手上有活
+2.1 评弹艺人金丽生：弦索声里五十年（2001）
+2.2 缂丝传人王金山：一寸缂丝一寸金（2003）
+2.3 陆巷古村的老茶客（2005）
+本章导读：手艺人的一生，是把一件事做到极致。
+
+第三章  新城生长
+3.1 园区奠基那一天：从水田到新城（1994）
+3.2 金鸡湖畔：一座新城的生长年轮（2009）
+3.3 轨道上的苏州：地铁一号线通车记（2012）
+本章导读：三篇现场报道连成一部园区微观建设史。
+
+第四章  烟火滋味
+4.1 葑门横街：一街烟火半城鲜（2004）
+4.2 冬至大如年：苏州人的一碗冬酿酒（2010）
+4.3 一碗枫镇大肉面的夏天（2013）
+本章导读：苏州人的日子，是用味道记住的。
+
+第五章  园冶新声
+5.1 网师园夜花园：月到风来亭上听箫（2015）
+5.2 拙政园的四时：一位园艺师的守望（2018）
+5.3 博物馆西馆开馆记：吴地遗珍的新家（2021）
+本章导读：园林没有老去，只是换了一种方式与人相处。
+
+后记  把日子过成新的样子`
+
+interface ExtraSection {
+  id: string
+  no: string
+  title: string
+}
+
+interface Props {
+  chapterModes: Record<string, ComposeMode>
+  onModeChange: (chapterId: string, mode: ComposeMode) => void
+  onEnterCompose: (chapterId?: string) => void
+  wizardStep: 1 | 2
+  onWizardStepChange: (s: 1 | 2) => void
+  confirmed: boolean
+  onConfirm: () => void
+}
+
+export default function Outline({
+  chapterModes, onModeChange, onEnterCompose,
+  wizardStep, onWizardStepChange, confirmed, onConfirm,
+}: Props) {
+  const { workTitle, draft, materialPool, showToast } = useDemo()
+  const [mode, setMode] = useState<WriteMode>('reference')
+  const [theme, setTheme] = useState('将历年报道整理为以城市变迁为线索的新闻文集')
+  const [refDirection, setRefDirection] = useState<'keep' | 'shift'>('keep')
+  const [modal, setModal] = useState<'closed' | 'generating' | 'done'>('closed')
+  const [streamed, setStreamed] = useState('')
+  const [chapterOrder, setChapterOrder] = useState(() => seedChapters.map((c) => c.id))
+  const [extras, setExtras] = useState<ExtraSection[]>([])
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const outlineText = buildOutlineText(workTitle)
+  const orderedChapters = chapterOrder.map((id) => seedChapters.find((c) => c.id === id)!)
+  const streamPct = Math.min(100, Math.round((streamed.length / outlineText.length) * 100))
+
+  const generate = () => {
+    if (timer.current) clearInterval(timer.current)
+    setModal('generating')
+    setStreamed('')
+    let i = 0
+    timer.current = setInterval(() => {
+      i += 14
+      setStreamed(outlineText.slice(0, i))
+      if (i >= outlineText.length) {
+        if (timer.current) clearInterval(timer.current)
+        timer.current = null
+        setModal('done')
+      }
+    }, 60)
+  }
+
+  const stop = () => {
+    if (timer.current) {
+      clearInterval(timer.current)
+      timer.current = null
+    }
+    setModal('done')
+  }
+
+  useEffect(() => () => { if (timer.current) clearInterval(timer.current) }, [])
+
+  const finishGeneration = () => {
+    setModal('closed')
+    onWizardStepChange(2)
+    const def = writeModes.find((m) => m.id === mode)!.compose
+    seedChapters.forEach((c) => onModeChange(c.id, def))
+  }
+
+  const downloadOutline = () => {
+    downloadText(`《${workTitle}》作品大纲.txt`, outlineText)
+    showToast(`《${workTitle}》作品大纲已下载`)
+  }
+
+  const moveChapter = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir
+    if (nextIdx < 0 || nextIdx >= chapterOrder.length) return
+    setChapterOrder((prev) => {
+      const copy = [...prev]
+      ;[copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]]
+      return copy
+    })
+    showToast('已调整章节顺序')
+  }
+
+  const addExtraSection = () => {
+    const hasPreface = extras.some((e) => e.no === '前言')
+    const hasPostscript = extras.some((e) => e.no === '后记')
+    if (!hasPostscript) {
+      setExtras((prev) => [...prev, { id: `extra-${Date.now()}`, no: '后记', title: '把日子过成新的样子' }])
+      showToast('已在大纲末尾添加「后记」占位章节，默认方式为「辅助创作」')
+    } else if (!hasPreface) {
+      setExtras((prev) => [{ id: `extra-${Date.now()}`, no: '前言', title: '巷子不怕老' }, ...prev])
+      showToast('已在大纲开头添加「前言」占位章节')
+    } else {
+      showToast('前言与后记均已添加到目录中', 'info')
+    }
+  }
+
+  return (
+    <div className="m-enter">
+      <div className="flex flex-wrap items-start sm:items-center justify-between gap-3 mb-1.5">
+        <div>
+          <h2 className="font-serif-cn text-2xl font-bold tracking-tight">目录策划</h2>
+          <p className="text-sm text-muted-foreground mt-1">
+            输入创作要求 → 生成作品大纲 → 确认目录与篇目归属，并按章设定编纂方式
+          </p>
+        </div>
+        {wizardStep === 2 && (
+          <Button className="gap-2 shrink-0" onClick={onConfirm} variant={confirmed ? 'outline' : 'default'}>
+            <Check className="w-4 h-4" />
+            <span>{confirmed ? '目录已确认 · 继续编纂' : '确认目录并进入编纂'}</span>
+          </Button>
+        )}
+      </div>
+
+      {/* 内部两步指示器 */}
+      <div className="flex items-center gap-3 mt-5 mb-6">
+        {([[1, '输入要求'], [2, '大纲与目录']] as const).map(([n, label], idx) => (
+          <div key={n} className="flex items-center gap-3">
+            {idx > 0 && <span className="w-10 h-px bg-border" />}
+            <button
+              type="button"
+              onClick={() => (n === 1 ? onWizardStepChange(1) : confirmed && onWizardStepChange(2))}
+              className={cn(
+                'flex items-center gap-2',
+                (n === 1 || confirmed) ? 'cursor-pointer' : 'cursor-default'
+              )}
+            >
+              <span
+                className={cn(
+                  'w-6 h-6 rounded-full flex items-center justify-center text-xs font-medium tabular-nums border',
+                  wizardStep === n
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : wizardStep > n
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                      : 'bg-card text-muted-foreground border-border'
+                )}
+              >
+                {wizardStep > n ? <Check className="w-3.5 h-3.5" /> : n}
+              </span>
+              <span className={cn('text-sm', wizardStep === n ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+                {label}
+              </span>
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {wizardStep === 1 && (
+        <>
+          {/* 三种写作方式 */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5" role="radiogroup" aria-label="选择写作方式">
+            {writeModes.map((m) => {
+              const selected = mode === m.id
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setMode(m.id)}
+                  className={cn(
+                    'text-left rounded-xl border bg-card p-4 transition-colors cursor-pointer',
+                    selected
+                      ? 'border-primary bg-primary/[0.025]'
+                      : 'border-border hover:border-foreground/25'
+                  )}
+                >
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <m.icon className={cn('w-4 h-4', selected ? 'text-primary' : 'text-muted-foreground')} />
+                    <span className={cn('font-medium text-sm', selected && 'text-primary')}>{m.name}</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed">{m.desc}</p>
+                  <p className="text-xs text-muted-foreground/85 mt-3 pt-2.5 border-t border-border/60">
+                    默认编纂方式：<span className="text-foreground/85 font-medium">{composeModeMeta[m.compose].name}</span>
+                  </p>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* 对应参数输入区 */}
+          <div className="bg-card border rounded-xl p-5">
+            {mode === 'theme' && (
+              <>
+                <label htmlFor="outline-theme" className="text-sm font-medium block mb-2">成书主题</label>
+                <textarea
+                  id="outline-theme"
+                  value={theme}
+                  onChange={(e) => setTheme(e.target.value)}
+                  rows={2}
+                  className="w-full rounded-md border bg-background px-3.5 py-2.5 text-sm leading-relaxed outline-none focus:border-primary resize-none"
+                />
+              </>
+            )}
+
+            {mode === 'reference' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div>
+                  <div className="text-sm font-medium mb-2.5">创作方向</div>
+                  <div className="space-y-2.5">
+                    {(
+                      [
+                        ['keep', '保持原稿的主题和方向', '适用于对既有报道、文集的整理与扩充'],
+                        ['shift', '在原稿基础上转向新的主题', '基于原稿素材重新立意，生成新的篇章结构'],
+                      ] as const
+                    ).map(([v, t, d]) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setRefDirection(v)}
+                        className={cn(
+                          'w-full text-left rounded-lg border px-4 py-3 transition-colors cursor-pointer',
+                          refDirection === v ? 'border-primary bg-primary/[0.035]' : 'hover:bg-accent/60'
+                        )}
+                      >
+                        <div className="flex items-center gap-2 text-sm font-medium">
+                          <span
+                            className={cn(
+                              'w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center shrink-0',
+                              refDirection === v ? 'border-primary' : 'border-muted-foreground/45'
+                            )}
+                          >
+                            {refDirection === v && <span className="w-1.5 h-1.5 rounded-full bg-primary" />}
+                          </span>
+                          <span>{t}</span>
+                        </div>
+                        <div className="text-xs text-muted-foreground mt-1 pl-5">{d}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-sm font-medium mb-2.5">参考书稿</div>
+                  <button
+                    type="button"
+                    className="w-full rounded-lg border border-dashed border-foreground/25 py-9 flex flex-col items-center gap-1.5 hover:border-primary/60 hover:bg-primary/[0.03] transition-colors cursor-pointer"
+                    onClick={() => showToast('演示环境：已模拟上传《沧浪文集（节选）.pdf》')}
+                  >
+                    <BookUp className="w-6 h-6 text-muted-foreground" />
+                    <span className="text-sm font-medium">点击上传参考书稿</span>
+                    <span className="text-xs text-muted-foreground">支持 pdf / docx，单个文件不超过 100M</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === 'outline' && (
+              <>
+                <label htmlFor="outline-paste" className="text-sm font-medium block mb-2">大纲目录</label>
+                <textarea
+                  id="outline-paste"
+                  rows={4}
+                  placeholder={'粘贴或输入已有大纲，例如：\n第一章 巷陌光阴\n  1.1 观前街的清晨\n  1.2 平江路记事'}
+                  className="w-full rounded-md border bg-background px-3.5 py-2.5 text-sm leading-relaxed outline-none focus:border-primary resize-none"
+                />
+              </>
+            )}
+
+            <div className="mt-5 pt-4 border-t flex flex-wrap items-center gap-3">
+              <Button className="gap-2" onClick={generate}>
+                <Sparkles className="w-4 h-4" />
+                <span>下一步：生成作品大纲</span>
+                <ArrowRight className="w-4 h-4 m-arrow" />
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                大纲生成后可调整章节顺序与各章编纂方式
+              </span>
+            </div>
+          </div>
+        </>
+      )}
+
+      {wizardStep === 2 && (
+        <>
+          <div className="flex items-center gap-2 mb-3.5 flex-wrap">
+            <ListTree className="w-4 h-4 text-primary" />
+            <span className="font-medium text-sm">目录与篇目归属</span>
+            <Badge variant="secondary" className="text-xs font-normal">AI 已生成 · 可调序与设方式</Badge>
+            <button
+              onClick={() => onWizardStepChange(1)}
+              className="ml-auto text-xs text-primary hover:underline cursor-pointer"
+            >
+              返回上一步修改要求
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
+            <div className="lg:col-span-3 space-y-3">
+              {orderedChapters.map((ch, idx) => {
+                const arts = materialPool.filter((m) => m.chapterId === ch.id)
+                const chWords = draft ? arts.reduce((sum, a) => sum + a.words, 0) : ch.words
+                const cm = chapterModes[ch.id] ?? 'assist'
+                return (
+                  <div key={ch.id} className="bg-card border rounded-xl p-4">
+                    <div className="flex items-center gap-2 flex-wrap mb-2">
+                      <div className="flex flex-col gap-0.5 mr-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveChapter(idx, -1)}
+                          aria-label={`上移 ${ch.title}`}
+                          className="p-0.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground disabled:opacity-25 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === orderedChapters.length - 1}
+                          onClick={() => moveChapter(idx, 1)}
+                          aria-label={`下移 ${ch.title}`}
+                          className="p-0.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground disabled:opacity-25 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                      </div>
+                      <span className="font-serif-cn text-primary font-bold text-sm">{ch.no}</span>
+                      <span className="font-serif-cn font-bold text-base">{ch.title}</span>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {arts.length} 篇{chWords > 0 ? ` · ${chWords} 字` : ''}
+                      </span>
+
+                      <select
+                        value={cm}
+                        onChange={(e) => onModeChange(ch.id, e.target.value as ComposeMode)}
+                        title={composeModeMeta[cm].desc}
+                        aria-label={`${ch.no} 编纂方式`}
+                        className="ml-auto text-xs rounded-md border bg-background px-2.5 py-1.5 outline-none cursor-pointer hover:border-foreground/30"
+                      >
+                        {(Object.keys(composeModeMeta) as ComposeMode[]).map((k) => (
+                          <option key={k} value={k}>{composeModeMeta[k].name}</option>
+                        ))}
+                      </select>
+
+                      <button
+                        onClick={() => onEnterCompose(ch.id)}
+                        className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
+                      >
+                        去编纂<ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {arts.length > 0 ? (
+                      <div className="pl-7 space-y-0.5">
+                        {arts.map((a, i) => (
+                          <div
+                            key={a.id}
+                            className="flex items-center gap-2 text-sm text-foreground/80 py-1.5 border-b border-dashed last:border-0"
+                          >
+                            <span className="text-xs text-muted-foreground w-4 tabular-nums">{i + 1}.</span>
+                            <span className="truncate">{a.title}</span>
+                            <span className="text-xs text-muted-foreground ml-auto tabular-nums shrink-0">
+                              {a.date.slice(0, 4)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="pl-7 text-xs text-muted-foreground py-1">
+                        暂未归属具体稿件，进入编纂后可直接撰写或由 AI 起草
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+
+              {extras.map((ex) => (
+                <div key={ex.id} className="bg-card border border-dashed rounded-xl px-4 py-3 flex items-center gap-2.5">
+                  <span className="font-serif-cn text-primary font-bold text-sm">{ex.no}</span>
+                  <span className="font-serif-cn font-bold text-sm">{ex.title}</span>
+                  <Badge variant="secondary" className="text-xs font-normal">辅助创作 · 占位</Badge>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExtras((prev) => prev.filter((item) => item.id !== ex.id))
+                      showToast(`已移除「${ex.no}」占位章节`)
+                    }}
+                    aria-label={`移除 ${ex.no}`}
+                    className="ml-auto p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+
+              <button
+                type="button"
+                onClick={addExtraSection}
+                className="w-full rounded-xl border border-dashed border-foreground/25 py-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />添加章节（前言 / 后记）
+              </button>
+            </div>
+
+            {/* 右侧 AI 编排说明 */}
+            <div className="lg:col-span-2 space-y-4">
+              <div className="rounded-xl border bg-card p-5">
+                <div className="flex items-center gap-2 mb-3">
+                  <Sparkles className="w-4 h-4 text-primary" />
+                  <span className="font-serif-cn font-bold text-sm">AI 编排说明</span>
+                </div>
+                <p className="text-sm text-foreground/85 leading-relaxed">
+                  已将 {materialPool.filter((m) => m.chapterId).length} 篇纳入稿件按主题聚为 {seedChapters.length} 章。各章内部以时间为序，章间形成“老街—手艺人—新城—烟火—园林”的叙事递进，呼应“城市变迁”主线。
+                </p>
+                <p className="text-xs text-muted-foreground mt-3 pt-3 border-t leading-relaxed">
+                  各章编纂方式：
+                  {(Object.keys(composeModeMeta) as ComposeMode[])
+                    .map((k) => {
+                      const n = Object.values(chapterModes).filter((m) => m === k).length
+                      return n ? `${composeModeMeta[k].name} ${n} 章` : null
+                    })
+                    .filter(Boolean)
+                    .join(' · ')}
+                  ，可逐章调整；章节编纂页将按此方式提供对应能力。
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-amber-300/80 bg-amber-50/70 p-5">
+                <div className="flex items-center gap-2 mb-2.5">
+                  <Lightbulb className="w-4 h-4 text-amber-700" />
+                  <span className="font-serif-cn font-bold text-sm text-amber-950">缺项与建议</span>
+                </div>
+                <ul className="text-sm text-amber-900/90 space-y-2 leading-relaxed list-disc pl-4">
+                  <li>第四章“烟火滋味”仅 3 篇，建议补充 1—2 篇时令食俗稿件</li>
+                  <li>1997 年葑门横街旧稿与 2004 年重写稿重复，已默认保留重写稿</li>
+                  <li>建议保留“前言 / 后记”，说明稿件跨度与整理原则</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* 作品大纲流式生成弹窗 */}
+      <Modal
+        open={modal !== 'closed'}
+        onClose={() => { if (modal !== 'generating') setModal('closed') }}
+        title="作品大纲"
+        width={740}
+        dismissible={modal !== 'generating'}
+        bodyClassName="px-6 py-4"
+        footer={
+          <>
+            <label className="flex items-center gap-2 text-xs text-muted-foreground mr-auto cursor-pointer">
+              <input type="checkbox" className="accent-[#9e3826]" />
+              <span>开启全网搜索辅助写作</span>
+            </label>
+            <Button variant="outline" size="sm" className="gap-1.5" disabled={modal === 'generating'} onClick={downloadOutline}>
+              <Download className="w-3.5 h-3.5" />下载大纲
+            </Button>
+            {modal === 'generating' ? (
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={stop}>
+                <Square className="w-3.5 h-3.5" />生成中，点击停止
+              </Button>
+            ) : (
+              <Button size="sm" className="gap-1.5" onClick={finishGeneration}>
+                <PlayCircle className="w-3.5 h-3.5" />完成，确认目录与篇目归属
+              </Button>
+            )}
+          </>
+        }
+      >
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <span className="text-xs text-muted-foreground">
+            {modal === 'generating' ? '正在结合素材脉络生成全书大纲…' : '大纲已生成，可下载留档或继续确认目录与篇目归属'}
+          </span>
+          <span className="text-xs text-primary font-medium tabular-nums">{streamPct}%</span>
+        </div>
+        <div className="h-1 rounded-full bg-secondary overflow-hidden mb-4">
+          <div className="h-full bg-primary transition-all duration-150" style={{ width: `${streamPct}%` }} />
+        </div>
+        <pre className="whitespace-pre-wrap font-serif-cn font-normal text-sm leading-7 text-foreground/90 bg-background/70 border rounded-lg p-4">
+          {streamed}
+          {modal === 'generating' && (
+            <span className="inline-block w-1.5 h-4 bg-primary align-middle animate-pulse ml-0.5" />
+          )}
+        </pre>
+      </Modal>
+    </div>
+  )
+}

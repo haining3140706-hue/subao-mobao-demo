@@ -1,0 +1,325 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 思源黑体（Noto Sans SC）子集内嵌 · 兼容相对 base 路径 */
+@font-face {
+  font-family: 'Noto Sans SC';
+  src: url('./assets/NotoSansSC.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer base {
+  :root {
+    /* 宣纸 · 徽墨 · 朱砂印：92% 中性暖灰底面 + 单一朱砂主强调色 */
+    --background: 42 33% 96.5%;
+    --foreground: 28 16% 13%;
+    --card: 40 33% 99.5%;
+    --card-foreground: 28 16% 13%;
+    --popover: 40 33% 99.5%;
+    --popover-foreground: 28 16% 13%;
+    --primary: 9 62% 37%;
+    --primary-foreground: 40 40% 98%;
+    --secondary: 39 22% 92%;
+    --secondary-foreground: 28 14% 20%;
+    --muted: 39 18% 92.5%;
+    --muted-foreground: 30 9% 39%;
+    --accent: 39 24% 91%;
+    --accent-foreground: 28 16% 14%;
+    --destructive: 2 68% 43%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 36 16% 85%;
+    --input: 36 16% 80%;
+    --ring: 9 62% 37%;
+    --radius: 0.5rem;
+    --sidebar-background: 40 26% 94.5%;
+    --sidebar-foreground: 28 12% 28%;
+    --sidebar-primary: 9 62% 37%;
+    --sidebar-primary-foreground: 40 40% 98%;
+    --sidebar-accent: 39 24% 89.5%;
+    --sidebar-accent-foreground: 28 16% 14%;
+    --sidebar-border: 36 16% 85%;
+    --sidebar-ring: 9 62% 37%;
+
+    /* Taste Skill 动效令牌 */
+    --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --m-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+    --m-in: 150ms;
+    --m-out: 120ms;
+    --m-press: 90ms;
+    --m-panel: 200ms;
+    --m-image: 600ms;
+    --m-image-out: 400ms;
+  }
+
+  * {
+    @apply border-border;
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* 出版级中文衬线标题（书名、章题、品牌名）与无衬线正文形成清晰层级 */
+  .font-serif-cn {
+    font-family: 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'SimSun', Georgia, serif;
+    font-weight: 600;
+    letter-spacing: 0.015em;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 朱砂选区色 */
+  ::selection {
+    background: hsl(9 62% 37% / 0.16);
+  }
+
+  /* 统一即时焦点环（无过渡延迟，高对比度） */
+  :focus-visible {
+    outline: 2px solid hsl(var(--primary));
+    outline-offset: 2px;
+    border-radius: 4px;
+    transition: none;
+  }
+
+  /* 竖排书名 */
+  .writing-vertical {
+    writing-mode: vertical-rl;
+    letter-spacing: 0.32em;
+  }
+
+  /* AI 生成 / 改写的正文标识（留痕） */
+  .ai-mark {
+    background: hsl(9 62% 37% / 0.08);
+    border-bottom: 1.5px dashed hsl(9 62% 37% / 0.5);
+    padding: 0 2px 1px;
+    border-radius: 2px;
+  }
+}
+
+/* 键盘无障碍跳转链接 */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 12px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: hsl(var(--foreground));
+  color: hsl(var(--background));
+  font-size: 13px;
+  font-weight: 500;
+  transform: translateY(-140%);
+}
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+/* ────────────────────────────────────────────────────────────
+   Taste Skill 微交互层：克制、确定、仅在精细指针设备响应悬停
+   ──────────────────────────────────────────────────────────── */
+
+/* 按钮：悬停微抬 1px、按压下沉 1px + 缩放 0.985 */
+[data-slot='button'] {
+  transition:
+    background-color var(--m-out) var(--m-ease),
+    border-color var(--m-out) var(--m-ease),
+    color var(--m-out) var(--m-ease),
+    transform var(--m-out) var(--m-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-slot='button']:not(:disabled):hover {
+    transform: translateY(-1px);
+    transition-duration: var(--m-in);
+  }
+  [data-slot='button']:not(:disabled):hover .m-arrow {
+    transform: translateX(3px);
+  }
+}
+
+[data-slot='button']:not(:disabled):active {
+  transform: translateY(1px) scale(0.985);
+  transition-duration: var(--m-press);
+}
+
+.m-arrow {
+  transition: transform var(--m-out) var(--m-ease);
+}
+
+/* 可点击卡片：悬停轻抬 2px + 细线加深 + 轻微浮影（静态卡片不动） */
+.m-card-link {
+  transition:
+    transform 180ms var(--m-ease),
+    border-color 180ms var(--m-ease),
+    box-shadow 180ms var(--m-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .m-card-link:hover {
+    transform: translateY(-2px);
+    border-color: hsl(28 16% 13% / 0.24);
+    box-shadow: 0 12px 24px -10px hsl(28 16% 13% / 0.1);
+  }
+  .m-card-link:hover .m-arrow {
+    transform: translateX(3px);
+  }
+  .m-card-link:hover .m-zoom-img,
+  .m-zoom:hover .m-zoom-img {
+    transform: scale(1.03);
+    transition-duration: var(--m-image);
+  }
+}
+
+.m-zoom-img {
+  transition: transform var(--m-image-out) var(--m-ease);
+  will-change: transform;
+}
+
+/* 首屏轻量入场（仅挂载一次，不随滚动重复触发） */
+@keyframes editorial-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.m-enter {
+  animation: editorial-enter 480ms var(--m-ease-enter) both;
+}
+
+.m-enter-delay-1 {
+  animation: editorial-enter 520ms var(--m-ease-enter) 70ms both;
+}
+
+.m-enter-delay-2 {
+  animation: editorial-enter 560ms var(--m-ease-enter) 140ms both;
+}
+
+/* 有声播放波形柱 */
+@keyframes eq-bar {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: eq-bar 0.72s ease-in-out infinite;
+}
+
+/* 浮动轻提示入场 */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.editorial-toast {
+  animation: toast-in 200ms var(--m-ease) both;
+}
+
+@layer utilities {
+  .paper-texture {
+    background-color: hsl(var(--background));
+    background-image:
+      radial-gradient(ellipse at 18% 0%, hsl(42 48% 99% / 0.9), transparent 55%),
+      radial-gradient(ellipse at 88% 100%, hsl(36 28% 92% / 0.55), transparent 50%);
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: hsl(36 14% 78%);
+    border-radius: 3px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    background: hsl(36 14% 66%);
+  }
+}
+
+/* 原生 dialog 弹窗：统一入场与遮罩 */
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.demo-dialog {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  color: inherit;
+}
+
+.demo-dialog[open] > div {
+  animation: dialog-in var(--m-panel) var(--m-ease) both;
+}
+
+.demo-dialog::backdrop {
+  background: hsl(28 16% 10% / 0.44);
+}
+
+.demo-dialog:focus,
+.demo-dialog:focus-visible {
+  outline: none;
+}
+
+/* 尊重系统减弱动效设置 */
+@media (prefers-reduced-motion: reduce) {
+  .m-enter,
+  .m-enter-delay-1,
+  .m-enter-delay-2,
+  .demo-dialog[open] > div,
+  .editorial-toast,
+  .eq-bar {
+    animation: none !important;
+  }
+
+  [data-slot='button'],
+  .m-card-link,
+  .m-zoom-img,
+  .m-arrow {
+    transition-property: color, background-color, border-color, opacity !important;
+    transform: none !important;
+  }
+}
