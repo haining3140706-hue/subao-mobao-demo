@@ -120,10 +120,9 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
               <Badge
                 variant="outline"
                 className="text-emerald-800 border-emerald-200 bg-emerald-50/70 font-normal hidden sm:inline-flex gap-1.5"
-                title={`数据库：${caps?.database} · 大模型：${caps?.llm ? caps.llmModel : '本地样板'} · TTS：${caps?.ttsProvider}`}
               >
                 <Database className="w-3 h-3" />
-                <span>{caps?.llm ? '全栈在线 · DeepSeek' : '全栈在线 · 持久化已启用'}</span>
+                <span>{caps?.llm ? 'AI 编纂在线' : '在线工作台'}</span>
               </Badge>
             ) : (
               <Badge variant="outline" className="text-muted-foreground font-normal hidden sm:inline-flex">

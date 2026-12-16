@@ -54,7 +54,7 @@ export async function callLlmComplete(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '')
-    throw new Error(`DeepSeek API 请求失败 (${res.status}): ${errText.slice(0, 200)}`)
+    throw new Error(`AI 编纂服务请求失败 (${res.status}): ${errText.slice(0, 200)}`)
   }
 
   const data = (await res.json()) as {
@@ -98,7 +98,7 @@ export async function streamLlmChat(
 
   if (!res.ok || !res.body) {
     const errText = await res.text().catch(() => '')
-    throw new Error(`DeepSeek 流式请求失败 (${res.status}): ${errText.slice(0, 200)}`)
+    throw new Error(`AI 大纲流式请求失败 (${res.status}): ${errText.slice(0, 200)}`)
   }
 
   const reader = res.body.getReader()
@@ -250,12 +250,12 @@ export async function runComposeAi(
 
   const src = (input.selectedText || input.surroundingText || input.chapterTitle).trim()
   if (isDraft) {
-    const html = `<h2>${input.chapterTitle}</h2><blockquote>章节导读：${input.chapterIntro || '围绕本章主题展开现场记录与人物叙事。'}</blockquote><h3>一、缘起与现场</h3><p>围绕《${input.workTitle}》的脉络展开，「${input.chapterTitle}」以第一手观察与时间线索串联起记忆中的关键场景。【待作者补充：此处可填入具体年份、地点与亲历者原话】</p><p>（此为未配置 DeepSeek API Key 时的本地样板；在 .env 填写 LLM_API_KEY 后将启用出版级编纂模型。）</p>`
+    const html = `<h2>${input.chapterTitle}</h2><blockquote>章节导读：${input.chapterIntro || '围绕本章主题展开现场记录与人物叙事。'}</blockquote><h3>一、缘起与现场</h3><p>围绕《${input.workTitle}》的脉络展开，「${input.chapterTitle}」以第一手观察与时间线索串联起记忆中的关键场景。【待作者补充：此处可填入具体年份、地点与亲历者原话】</p><p>（此为未配置大模型密钥时的本地样板；配置后将启用出版级编纂引擎。）</p>`
     return {
       text: html.replace(/<[^>]+>/g, ''),
       html,
       provider: 'fallback',
-      notice: '未配置 LLM_API_KEY，已使用本地样板生成（配置 DeepSeek Key 后启用真实出版编纂模型）',
+      notice: '未配置大模型密钥，已使用本地样板生成',
     }
   }
 
@@ -275,7 +275,7 @@ export async function runComposeAi(
   return {
     text: fallbackText,
     provider: 'fallback',
-    notice: '未配置 LLM_API_KEY，当前为本地演示改写；配置 DeepSeek Key 后自动生效',
+    notice: '未配置大模型密钥，当前为本地演示改写',
   }
 }
 
@@ -429,7 +429,7 @@ export async function proofreadChapterText(input: {
       location: '第1段',
       type: '体例格式',
       quote: paragraphs[0].slice(0, Math.min(24, paragraphs[0].length)),
-      suggestion: '本章未检出基础数字体例异常；配置 DeepSeek API Key 后将启用三审三校全维度深度核验。',
+      suggestion: '本章未检出基础数字体例异常；配置大模型密钥后将启用三审三校全维度深度核验。',
     })
   }
 

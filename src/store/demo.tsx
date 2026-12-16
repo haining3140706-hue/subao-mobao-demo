@@ -876,7 +876,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       const res = await api.generateCovers(activeWorkIdRef.current)
       setCoversList(res.covers)
       if (!cover && res.covers[0]) setCoverState(res.covers[0].id)
-      showToast(res.notice || `已通过 ${res.provider} 生成 3 款新封面`, res.notice ? 'info' : 'success')
+      showToast(res.notice || '已重新生成 3 款新封面候选', res.notice ? 'info' : 'success')
       await refreshWorks()
     } catch (err) {
       showToast((err as Error).message || '封面生成失败', 'info')

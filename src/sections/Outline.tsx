@@ -92,7 +92,6 @@ export default function Outline({
   const [modal, setModal] = useState<'closed' | 'generating' | 'done'>('closed')
   const [applying, setApplying] = useState(false)
   const [streamed, setStreamed] = useState('')
-  const [streamProvider, setStreamProvider] = useState('')
   const [chapterOrder, setChapterOrder] = useState<string[]>(() => chaptersList.map((c) => c.id))
   const [extras, setExtras] = useState<ExtraSection[]>([])
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -117,7 +116,6 @@ export default function Outline({
     abortRef.current?.abort()
     setModal('generating')
     setStreamed('')
-    setStreamProvider('')
 
     if (backendConnected && activeWorkId) {
       const ctrl = new AbortController()
@@ -143,8 +141,7 @@ export default function Outline({
           (delta) => setStreamed((prev) => prev + delta),
           ctrl.signal
         )
-        .then((res) => {
-          setStreamProvider(res.provider)
+        .then(() => {
           setModal('done')
         })
         .catch((err) => {
@@ -410,7 +407,7 @@ export default function Outline({
                     <BookUp className="w-6 h-6 text-muted-foreground mx-auto" />
                     <div className="text-sm font-medium">已自动关联素材库 {materialPool.length} 篇稿件</div>
                     <div className="text-xs text-muted-foreground">
-                      DeepSeek 将结合素材标题与体裁方向实时流式生成全书目录大纲
+                      AI 将结合素材标题与体裁方向实时生成全书目录大纲
                     </div>
                   </div>
                 </div>
@@ -637,7 +634,7 @@ export default function Outline({
       <Modal
         open={modal !== 'closed'}
         onClose={() => { if (modal !== 'generating') setModal('closed') }}
-        title={streamProvider === 'deepseek' ? '作品大纲（DeepSeek 实时流式生成）' : '作品大纲'}
+        title="作品大纲"
         width={740}
         dismissible={modal !== 'generating'}
         bodyClassName="px-6 py-4"
