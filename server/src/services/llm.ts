@@ -21,18 +21,22 @@ function chatEndpoint(): string {
 
 export async function callLlmComplete(
   messages: ChatMessage[],
-  opts?: { temperature?: number; maxTokens?: number; jsonMode?: boolean; signal?: AbortSignal }
+  opts?: { temperature?: number; maxTokens?: number; jsonMode?: boolean; reasoningEffort?: 'low' | 'high'; signal?: AbortSignal }
 ): Promise<string> {
   if (!config.llm.apiKey) {
     throw new Error('LLM_NOT_CONFIGURED')
   }
 
+  const isReasoningModel = /deepseek-flash|deepseek-v4|reasoner/i.test(config.llm.model)
   const body: Record<string, unknown> = {
     model: config.llm.model,
     messages,
     temperature: opts?.temperature ?? 0.65,
-    max_tokens: opts?.maxTokens ?? 2600,
+    max_tokens: Math.max(opts?.maxTokens ?? 4096, isReasoningModel ? 8192 : 0),
     stream: false,
+  }
+  if (isReasoningModel) {
+    body.reasoning_effort = opts?.reasoningEffort ?? 'low'
   }
   if (opts?.jsonMode) {
     body.response_format = { type: 'json_object' }
@@ -64,10 +68,22 @@ export async function callLlmComplete(
 export async function streamLlmChat(
   messages: ChatMessage[],
   onChunk: (delta: string) => Promise<void> | void,
-  opts?: { temperature?: number; maxTokens?: number; signal?: AbortSignal }
+  opts?: { temperature?: number; maxTokens?: number; reasoningEffort?: 'low' | 'high'; signal?: AbortSignal }
 ): Promise<string> {
   if (!config.llm.apiKey) {
     throw new Error('LLM_NOT_CONFIGURED')
+  }
+
+  const isReasoningModel = /deepseek-flash|deepseek-v4|reasoner/i.test(config.llm.model)
+  const payloadBody: Record<string, unknown> = {
+    model: config.llm.model,
+    messages,
+    temperature: opts?.temperature ?? 0.65,
+    max_tokens: Math.max(opts?.maxTokens ?? 4096, isReasoningModel ? 8192 : 0),
+    stream: true,
+  }
+  if (isReasoningModel) {
+    payloadBody.reasoning_effort = opts?.reasoningEffort ?? 'low'
   }
 
   const res = await fetch(chatEndpoint(), {
@@ -76,13 +92,7 @@ export async function streamLlmChat(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${config.llm.apiKey}`,
     },
-    body: JSON.stringify({
-      model: config.llm.model,
-      messages,
-      temperature: opts?.temperature ?? 0.65,
-      max_tokens: opts?.maxTokens ?? 2800,
-      stream: true,
-    }),
+    body: JSON.stringify(payloadBody),
     signal: opts?.signal,
   })
 
