@@ -433,7 +433,14 @@ worksRoutes.post('/:workId/outline/stream', async (c) => {
 
   const db = getDb()
   const matRows = await db.select().from(materials).where(eq(materials.workId, owned.id))
-  const materialTitles = matRows.filter((m) => !m.recycled).map((m) => m.title)
+  const outlineMaterials = matRows
+    .filter((m) => !m.recycled)
+    .map((m) => ({
+      title: m.title,
+      date: m.date,
+      words: m.words,
+      tags: [...parseJsonArray(m.tagsJson), ...parseJsonArray(m.customTagsJson)],
+    }))
 
   return streamSSE(c, async (stream) => {
     const abortCtrl = new AbortController()
@@ -447,7 +454,7 @@ worksRoutes.post('/:workId/outline/stream', async (c) => {
           mode: body.mode || '参考书稿写作',
           direction: body.direction || '时代变迁与人物叙事',
           prompt: body.prompt,
-          materialTitles,
+          materials: outlineMaterials,
         },
         async (delta) => {
           await stream.writeSSE({ event: 'chunk', data: JSON.stringify({ delta }) })
@@ -604,6 +611,7 @@ worksRoutes.post('/:workId/chapters/:chapterId/ai', async (c) => {
     const result = await runComposeAi({
       action: body.action || '润色',
       workTitle: owned.title,
+      template: owned.template,
       chapterTitle: `${ch.no} ${ch.title}`,
       chapterIntro: ch.intro,
       selectedText: body.selectedText,
@@ -735,6 +743,7 @@ worksRoutes.post('/:workId/proofread', async (c) => {
 
         const { items } = await proofreadChapterText({
           workTitle: owned.title,
+          template: owned.template,
           chapterLabel: label,
           plainText: plain,
         })
@@ -823,14 +832,23 @@ worksRoutes.post('/:workId/covers/generate', async (c) => {
   if (!owned) return c.json({ error: '作品不存在' }, 404)
 
   try {
+    const db = getDb()
+    const chRows = await db
+      .select()
+      .from(chapters)
+      .where(eq(chapters.workId, owned.id))
+      .orderBy(asc(chapters.sortOrder))
+    const chapterSummaries = chRows.map((ch) => `${ch.no} ${ch.title}: ${ch.intro}`)
+
     const result = await generateWorkCovers({
       workId: owned.id,
       workTitle: owned.title,
       author: owned.author,
+      template: owned.template,
       theme: owned.theme,
+      chapterSummaries,
     })
 
-    const db = getDb()
     await db.delete(coverCandidates).where(eq(coverCandidates.workId, owned.id))
     for (const cov of result.covers) {
       await db.insert(coverCandidates).values({
@@ -883,12 +901,20 @@ worksRoutes.post('/:workId/chapters/:chapterId/illustration', async (c) => {
   if (!ch) return c.json({ error: '章节不存在' }, 404)
 
   try {
+    const plainExcerpt = ch.contentHtml
+      .replace(/<\/(p|h1|h2|h3|blockquote|div|li)>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .trim()
+
     const res = await generateChapterIllustration({
       workId: owned.id,
       workTitle: owned.title,
+      template: owned.template,
       chapterNo: ch.no,
       chapterTitle: ch.title,
       intro: ch.intro,
+      excerpt: plainExcerpt,
     })
     await db
       .update(chapters)

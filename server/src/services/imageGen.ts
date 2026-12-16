@@ -1,4 +1,5 @@
 import { config } from '../config.js'
+import { directCoverArtPrompts, directIllustrationArtPrompt } from './llm.js'
 import { saveUploadedBuffer } from './storage.js'
 
 export interface GeneratedCover {
@@ -16,21 +17,24 @@ const COVER_STYLES = [
     name: '水墨巷影',
     desc: '青灰水巷，留白写意',
     palette: ['#2f3a3d', '#8fa6a0', '#e9e2d4'],
-    promptStyle: 'Chinese minimalist ink-wash book cover artwork, misty Jiangnan canal alleys at dawn, muted celadon and warm Xuan paper texture, generous whitespace, editorial publishing aesthetic, no text',
+    promptStyle:
+      'Museum-grade Chinese literary book cover background art, minimalist celadon and sumi ink-wash landscape, misty architectural silhouettes along calm water at dawn, generous quiet negative space on upper center for vertical title typography, fine Xuan paper grain, restrained archival palette, strictly no text, no letters, no calligraphy, no watermark, no book mockup',
   },
   {
     key: 'v2',
     name: '朱印报章',
     desc: '朱砂题签，报纸肌理',
     palette: ['#a63d2a', '#d9c9a8', '#2b2620'],
-    promptStyle: 'Classic Chinese literary book cover illustration, warm rice paper with subtle letterpress print texture, cinnabar red seal motif, archival journalistic elegance, clean composition, no text',
+    promptStyle:
+      'Award-winning Chinese non-fiction book jacket background artwork, warm off-white cotton paper and subtle letterpress printmaking texture, understated cinnabar red geometric accent, delicate monochrome woodblock botanical or archival cityscape motif near bottom edge, clean spacious upper-middle composition for typography, strictly no text, no Chinese characters, no watermark, no frame',
   },
   {
     key: 'v3',
     name: '夜园灯影',
     desc: '靛蓝夜色，暖金灯火',
     palette: ['#1f2a44', '#c8a165', '#ece5d8'],
-    promptStyle: 'Poetic night garden pavilion reflected on calm water, deep indigo blue night sky with warm golden lantern glow, fine editorial book jacket illustration, serene and refined, no text',
+    promptStyle:
+      'Refined Chinese editorial book cover background illustration, serene deep indigo twilight sky reflected on quiet water, warm amber lantern light glimpsed through distant lattice window or garden pavilion, poetic lithograph texture, calm open upper sky negative space for vertical title, strictly no text, no letters, no watermark, no glossy 3D look',
   },
 ]
 
@@ -38,7 +42,6 @@ function escapeXml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-/** 未配置生图 API Key 时，生成带真实书名与出版美学的 SVG 封面图 */
 function renderEditorialCoverSvg(title: string, author: string, style: (typeof COVER_STYLES)[number]): Buffer {
   const [c1, c2, c3] = style.palette
   const safeTitle = escapeXml(title.slice(0, 14))
@@ -102,7 +105,11 @@ async function generateViaDashScope(prompt: string, size: string): Promise<{ buf
     },
     body: JSON.stringify({
       model,
-      input: { prompt },
+      input: {
+        prompt,
+        negative_prompt:
+          'text, letters, Chinese characters, calligraphy, watermark, signature, logo, frame, border, blurry, distorted, oversaturated neon, cheap 3D render',
+      },
       parameters: { size, n: 1 },
     }),
   })
@@ -113,7 +120,6 @@ async function generateViaDashScope(prompt: string, size: string): Promise<{ buf
   const taskId = createData.output?.task_id
   if (!taskId) throw new Error('通义万相未返回 task_id')
 
-  // 最多轮询 45 秒
   for (let i = 0; i < 30; i++) {
     await new Promise((r) => setTimeout(r, 1500))
     const pollRes = await fetch(`${baseUrl}/api/v1/tasks/${taskId}`, {
@@ -187,13 +193,25 @@ export async function generateWorkCovers(input: {
   workId: string
   workTitle: string
   author: string
+  template?: string
   theme: string
+  chapterSummaries?: string[]
 }): Promise<{ covers: GeneratedCover[]; provider: string; notice?: string }> {
   const covers: GeneratedCover[] = []
 
   if (config.image.apiKey) {
+    // 两段式装帧：若已配置 DeepSeek，先由装帧艺术总监提炼 3 套专属画面 Prompt
+    const directed = await directCoverArtPrompts({
+      workTitle: input.workTitle,
+      template: input.template || '新闻作品集',
+      theme: input.theme,
+      chapterSummaries: input.chapterSummaries ?? [],
+    })
+
     for (const style of COVER_STYLES) {
-      const prompt = `${style.promptStyle}. Book theme: ${input.workTitle} - ${input.theme}`
+      const prompt =
+        directed?.[style.key] ||
+        `${style.promptStyle}. Editorial book mood inspired by: ${input.workTitle} (${input.theme})`
       const { buffer, ext } = await callImageProvider(prompt, '768*1024')
       const stored = await saveUploadedBuffer(input.workId, 'covers', ext, buffer)
       covers.push({
@@ -205,7 +223,7 @@ export async function generateWorkCovers(input: {
         isAi: true,
       })
     }
-    return { covers, provider: config.image.provider }
+    return { covers, provider: directed ? `${config.image.provider} + 装帧分镜策划` : config.image.provider }
   }
 
   for (const style of COVER_STYLES) {
@@ -230,15 +248,32 @@ export async function generateWorkCovers(input: {
 export async function generateChapterIllustration(input: {
   workId: string
   workTitle: string
+  template?: string
   chapterNo: string
   chapterTitle: string
   intro: string
+  excerpt?: string
 }): Promise<{ imageUrl: string; isAi: boolean; provider: string; notice?: string }> {
   if (config.image.apiKey) {
-    const prompt = `Chinese editorial book chapter illustration, subtle watercolor and ink print texture, warm muted tones, literary journalism style, no text. Book: ${input.workTitle}, Chapter: ${input.chapterTitle}, Scene: ${input.intro}`
+    const directed = await directIllustrationArtPrompt({
+      workTitle: input.workTitle,
+      template: input.template || '新闻作品集',
+      chapterNo: input.chapterNo,
+      chapterTitle: input.chapterTitle,
+      intro: input.intro,
+      excerpt: input.excerpt || input.intro,
+    })
+
+    const prompt =
+      directed ||
+      `Chinese editorial book chapter illustration, delicate watercolor and woodblock print texture on warm off-white cotton paper, muted archival tones, quiet literary storytelling composition, strictly no text, no readable signs, no watermark. Scene inspired by chapter "${input.chapterTitle}": ${input.intro}`
     const { buffer, ext } = await callImageProvider(prompt, '1024*768')
     const stored = await saveUploadedBuffer(input.workId, 'illustrations', ext, buffer)
-    return { imageUrl: stored.publicUrl, isAi: true, provider: config.image.provider }
+    return {
+      imageUrl: stored.publicUrl,
+      isAi: true,
+      provider: directed ? `${config.image.provider} + 章节分镜提炼` : config.image.provider,
+    }
   }
 
   const svgBuf = renderEditorialIllustrationSvg(input.chapterNo, input.chapterTitle)
