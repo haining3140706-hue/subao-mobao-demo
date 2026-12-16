@@ -147,39 +147,68 @@ async function generateViaDashScope(prompt: string, size: string): Promise<{ buf
 async function generateViaOpenAiCompatible(prompt: string, size: string): Promise<{ buffer: Buffer; ext: string }> {
   const base = (config.image.baseUrl || 'https://api.siliconflow.cn/v1').replace(/\/+$/, '')
   const endpoint = base.endsWith('/images/generations') ? base : `${base}/images/generations`
-  const model = config.image.model || 'Kwai-Kolors/Kolors'
+  const primaryModel = config.image.model || 'Kwai-Kolors/Kolors'
+  const isVolcArk = base.includes('volces.com') || primaryModel.startsWith('doubao-seedream')
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.image.apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      prompt,
-      image_size: size,
-      size: size.replace('*', 'x'),
-      n: 1,
-    }),
-  })
-  if (!res.ok) {
-    throw new Error(`AI 生图请求失败 (${res.status}): ${(await res.text()).slice(0, 180)}`)
+  // 火山方舟豆包生图在 5-0-flash / 5-5 之间自动兜底，开通任意一款即刻生效
+  const modelsToTry =
+    isVolcArk && primaryModel === 'doubao-seedream-5-0-flash-260915'
+      ? [primaryModel, 'doubao-seedream-5-5-261028']
+      : [primaryModel]
+
+  let lastErr = ''
+  for (const model of modelsToTry) {
+    const isPortrait = size.startsWith('768')
+    const payload: Record<string, unknown> = isVolcArk
+      ? {
+          model,
+          prompt,
+          size: isPortrait ? '1664x2240' : '2240x1664',
+          response_format: 'url',
+          watermark: false,
+        }
+      : {
+          model,
+          prompt,
+          image_size: size,
+          size: size.replace('*', 'x'),
+          n: 1,
+        }
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.image.apiKey}`,
+      },
+      body: JSON.stringify(payload),
+    })
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '')
+      lastErr = `AI 生图请求失败 (${res.status}): ${errText.slice(0, 220)}`
+      if (res.status === 404 && errText.includes('ModelNotOpen') && modelsToTry.length > 1) {
+        continue
+      }
+      throw new Error(lastErr)
+    }
+
+    const data = (await res.json()) as {
+      data?: Array<{ url?: string; b64_json?: string }>
+      images?: Array<{ url?: string }>
+    }
+    const item = data.data?.[0] ?? data.images?.[0]
+    if (item && 'b64_json' in item && typeof item.b64_json === 'string' && item.b64_json) {
+      return { buffer: Buffer.from(item.b64_json, 'base64'), ext: 'png' }
+    }
+    if (item?.url) {
+      const imgRes = await fetch(item.url)
+      const arr = await imgRes.arrayBuffer()
+      return { buffer: Buffer.from(arr), ext: 'png' }
+    }
+    throw new Error('生图接口未返回有效图片数据')
   }
-  const data = (await res.json()) as {
-    data?: Array<{ url?: string; b64_json?: string }>
-    images?: Array<{ url?: string }>
-  }
-  const item = data.data?.[0] ?? data.images?.[0]
-  if (item && 'b64_json' in item && typeof item.b64_json === 'string' && item.b64_json) {
-    return { buffer: Buffer.from(item.b64_json, 'base64'), ext: 'png' }
-  }
-  if (item?.url) {
-    const imgRes = await fetch(item.url)
-    const arr = await imgRes.arrayBuffer()
-    return { buffer: Buffer.from(arr), ext: 'png' }
-  }
-  throw new Error('生图接口未返回有效图片数据')
+  throw new Error(lastErr || 'AI 生图失败')
 }
 
 async function callImageProvider(prompt: string, size: string): Promise<{ buffer: Buffer; ext: string }> {
