@@ -8,8 +8,12 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+server/node_modules
 dist
+server/dist
+server/data
 dist-ssr
+.env
 *.local
 
 # Editor directories and files

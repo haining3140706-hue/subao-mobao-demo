@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Play, Pause, RefreshCw, FileText, Smartphone, QrCode,
   Check, X, Loader2, Copy, ExternalLink, CircleDashed,
-  Package, Download, Eye, CheckCircle2,
+  Package, Download, Eye, CheckCircle2, Lock,
 } from 'lucide-react'
-import { chapters, coverCandidates, work, bookMeta } from '@/data/mock'
+import { bookMeta } from '@/data/mock'
 import { assetUrl } from '@/lib/asset'
 import { useDemo } from '@/store/demo'
 import Modal from '@/components/Modal'
@@ -14,13 +14,20 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-const voices = ['吴语软读 · 女声', '醇厚讲述 · 男声', '新闻播报 · 女声']
+const voiceOptions = [
+  { id: 'warm-male', label: '醇厚讲述 · 男声' },
+  { id: 'gentle-female', label: '吴语温润 · 女声' },
+  { id: 'news-anchor', label: '新闻播报 · 专业音色' },
+]
+
 const deliverableIcons = [FileText, Smartphone, Play, FileText]
 
-/** 确定性模拟二维码图案 */
-function FakeQr() {
+function DeterministicQr({ text }: { text: string }) {
   const cells: boolean[] = []
   let seed = 42
+  for (let i = 0; i < text.length; i++) {
+    seed = (seed * 31 + text.charCodeAt(i)) % 2147483647
+  }
   for (let i = 0; i < 21 * 21; i++) {
     seed = (seed * 1103515245 + 12345) % 2147483648
     cells.push(seed % 3 !== 0)
@@ -40,21 +47,27 @@ function FakeQr() {
 
 export default function Produce({ onOpenReader }: { onOpenReader: () => void }) {
   const {
-    workTitle, content, cover, setCover, audioState, regenAudio,
-    readyAllAudio, pdfConfirmedAt, confirmPdf, errata, draft,
-    uploads, completion, showToast,
+    backendConnected, workTitle, workAuthor, workAuthorRole,
+    chaptersList, coversList, content, cover, setCover,
+    generatingCovers, regenerateCovers, regenIllustration,
+    voicePreset, setVoicePreset,
+    audioState, audioUrls, audioDurations, regenAudio, readyAllAudio,
+    pdfConfirmedAt, confirmPdf, errata, draft, materialPool, recycled,
+    uploads, completion, shareCode, hasSharePin, updateSharePin,
+    bookHtmlDownloadUrl, annotatedHtmlDownloadUrl, bundleDownloadUrl,
+    showToast,
   } = useDemo()
 
-  const [order, setOrder] = useState(coverCandidates.map((c) => c.id))
   const [playing, setPlaying] = useState<string | null>(null)
   const [playTick, setPlayTick] = useState(0)
-  const [voice, setVoice] = useState(voices[0])
   const [regenerating, setRegenerating] = useState<string | null>(null)
+  const [illBusyId, setIllBusyId] = useState<string | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
   const [pdfOpen, setPdfOpen] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
-  const [coverBusy, setCoverBusy] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [pinDraft, setPinDraft] = useState('')
+  const audioRef = useRef<HTMLAudioElement | null>(null)
   const timers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
 
   const schedule = (fn: () => void, ms: number) => {
@@ -73,37 +86,87 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
     }
   }, [])
 
+  // 无真实音频 URL 时的演示播放计时
+  const playingUrl = playing ? audioUrls[playing] : ''
   useEffect(() => {
-    if (!playing) return
+    if (!playing || playingUrl) return
     const id = setInterval(() => setPlayTick((t) => (t + 1) % 60), 1000)
     return () => clearInterval(id)
-  }, [playing])
+  }, [playing, playingUrl])
 
-  const orderedCovers = order.map((id) => coverCandidates.find((c) => c.id === id)!)
-  const readyCount = chapters.filter((c) => audioState[c.id] === 'ready').length
+  // 切换播放真实音频
+  useEffect(() => {
+    const el = audioRef.current
+    if (!el) return
+    if (!playing || !playingUrl) {
+      el.pause()
+      return
+    }
+    el.src = playingUrl
+    el.currentTime = 0
+    void el.play().catch(() => {})
+  }, [playing, playingUrl])
+
+  const readyCount = chaptersList.filter((c) => audioState[c.id] === 'ready').length
+  const activeArticles =
+    materialPool.filter((m) => !recycled.includes(m.id)).length +
+    uploads.filter((u) => u.status === 'done').length
 
   const ctx = makeCtx({
     title: workTitle,
     draft,
-    articles: draft ? uploads.filter((u) => u.status === 'done').length : work.stats.articles,
+    articles: activeArticles,
     errata,
     pdfConfirmedAt,
     audioState,
+    chaptersList,
+    audioDurations,
   })
   const rows = buildDeliverables(ctx)
 
+  const voiceLabel = voiceOptions.find((v) => v.id === voicePreset)?.label ?? voiceOptions[0].label
+
+  const shareUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}#/share/${shareCode}`
+      : `https://demo.subao-mobao.cn/#/share/${shareCode}`
+
   const downloadRow = (name: string) => {
     if (name === '审校批注稿') {
+      if (annotatedHtmlDownloadUrl) {
+        const a = document.createElement('a')
+        a.href = annotatedHtmlDownloadUrl
+        a.download = `《${workTitle}》审校批注稿.html`
+        a.click()
+        showToast(`《${workTitle}》审校批注稿（HTML）已开始下载`)
+        return
+      }
       const html = buildAnnotatedManuscript({
         title: workTitle,
-        author: work.author,
-        authorRole: work.authorRole,
+        author: workAuthor,
+        authorRole: workAuthorRole,
         content,
-        chapters: chapters.map((c) => ({ id: c.id, no: c.no, title: c.title })),
+        chapters: chaptersList.map((c) => ({ id: c.id, no: c.no, title: c.title })),
         errata,
       })
       downloadText(`《${workTitle}》审校批注稿.html`, html, 'text/html;charset=utf-8')
       showToast(`《${workTitle}》审校批注稿（HTML）已开始下载`)
+      return
+    }
+    if (name === 'PDF 图文作品' && bookHtmlDownloadUrl) {
+      const a = document.createElement('a')
+      a.href = bookHtmlDownloadUrl
+      a.download = `《${workTitle}》图文成书排版稿.html`
+      a.click()
+      showToast(`已导出成书排版稿（浏览器打开可一键打印另存 PDF）`)
+      return
+    }
+    if (name === '章节有声读物' && bundleDownloadUrl) {
+      const a = document.createElement('a')
+      a.href = bundleDownloadUrl
+      a.download = `《${workTitle}》成果交付包.zip`
+      a.click()
+      showToast(`正在打包下载含全部章节音频的成果包（ZIP）`)
       return
     }
     downloadText(`《${workTitle}》- ${name}.txt`, buildManifest(ctx))
@@ -114,30 +177,41 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
     if (playing === id) setPlaying(null)
     setRegenerating(id)
     regenAudio(id)
-    schedule(() => {
-      setRegenerating(null)
-      showToast('章节音频已重新生成，可点击试听检查')
-    }, 1900)
+    if (!backendConnected) {
+      schedule(() => {
+        setRegenerating(null)
+        showToast('章节音频已重新生成，可点击试听检查')
+      }, 1900)
+    }
   }
 
-  const regenCover = () => {
-    setCoverBusy(true)
-    schedule(() => {
-      setCoverBusy(false)
-      setOrder((o) => [...o.slice(1), o[0]])
-      showToast('封面候选已刷新，请重新挑选（演示环境为同一组样张）', 'info')
-    }, 1600)
-  }
+  // 当后端更新了对应章 audioState 为 ready 时自动清除单章/批量 loading 态
+  useEffect(() => {
+    if (regenerating && audioState[regenerating] === 'ready') {
+      setRegenerating(null)
+    }
+    if (batchBusy && readyCount === chaptersList.length && chaptersList.length > 0) {
+      setBatchBusy(false)
+    }
+  }, [audioState, regenerating, batchBusy, readyCount, chaptersList.length])
 
   const copyShareLink = () => {
-    navigator.clipboard?.writeText('https://demo.subao-mobao.cn/r/jxshenzhou')
+    void navigator.clipboard?.writeText(shareUrl)
     setCopied(true)
-    showToast('H5 预览链接已复制到剪贴板')
+    showToast('真实 H5 分享链接已复制到剪贴板')
     schedule(() => setCopied(false), 1800)
   }
 
+  const authorSeal = (workAuthor || '沈').slice(0, 1)
+
   return (
     <div className="m-enter">
+      <audio
+        ref={audioRef}
+        onTimeUpdate={(e) => setPlayTick(Math.floor(e.currentTarget.currentTime))}
+        onEnded={() => setPlaying(null)}
+      />
+
       <div className="mb-6">
         <h2 className="font-serif-cn text-2xl font-bold tracking-tight">作品制作</h2>
         <p className="text-sm text-muted-foreground mt-1">
@@ -153,14 +227,20 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
               <span>作品封面</span>
               <Badge variant="secondary" className="text-xs font-normal">AI 候选 · 人工选定</Badge>
             </h3>
-            <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={regenCover} disabled={coverBusy}>
-              {coverBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-              <span>重新生成候选</span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1"
+              onClick={() => void regenerateCovers()}
+              disabled={generatingCovers}
+            >
+              {generatingCovers ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+              <span>{generatingCovers ? '生成中…' : '重新生成候选'}</span>
             </Button>
           </div>
 
-          <div className={cn('grid grid-cols-3 gap-3.5 transition-opacity', coverBusy && 'opacity-45 pointer-events-none')}>
-            {orderedCovers.map((c) => {
+          <div className={cn('grid grid-cols-3 gap-3.5 transition-opacity', generatingCovers && 'opacity-45 pointer-events-none')}>
+            {coversList.map((c) => {
               const selected = cover === c.id
               return (
                 <button
@@ -185,7 +265,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
                       {workTitle}
                     </span>
                     <span className="absolute bottom-2 right-2 w-5 h-5 rounded-[3px] bg-primary text-primary-foreground text-[10px] font-serif-cn flex items-center justify-center z-10 border border-white/20">
-                      沈
+                      {authorSeal}
                     </span>
                     {selected && (
                       <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center z-10">
@@ -202,40 +282,50 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
 
           <p className={cn('mt-3 text-xs', cover ? 'text-muted-foreground' : 'text-amber-800')}>
             {cover
-              ? `已选定「${coverCandidates.find((c) => c.id === cover)?.name}」· 封面选用记录已留存`
+              ? `已选定「${coversList.find((c) => c.id === cover)?.name ?? cover}」· 封面选用记录已留存`
               : '尚未选定封面，请点击上方任一候选方案'}
           </p>
         </section>
 
-        {/* 章节语义配图 */}
         <section>
           <h3 className="font-serif-cn font-bold mb-3 flex items-center gap-2 text-base">
             <span>章节语义配图</span>
             <Badge variant="secondary" className="text-xs font-normal">已标识 AI 插画</Badge>
           </h3>
           <div className="grid grid-cols-3 sm:grid-cols-5 gap-3">
-            {chapters.map((ch) => (
-              <div key={ch.id} className="m-zoom text-center group">
-                <div className="aspect-square rounded-lg border overflow-hidden mb-1.5 relative bg-secondary">
-                  <img
-                    src={ch.illustrationImg}
-                    alt={ch.illustration}
-                    className="m-zoom-img absolute inset-0 w-full h-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => showToast(`「${ch.illustration}」插图已重新生成 2 张候选`)}
-                    className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
-                  >
-                    <span className="text-white text-xs inline-flex items-center gap-1">
-                      <RefreshCw className="w-3 h-3" />重绘
-                    </span>
-                  </button>
+            {chaptersList.map((ch) => {
+              const busy = illBusyId === ch.id
+              return (
+                <div key={ch.id} className="m-zoom text-center group">
+                  <div className="aspect-square rounded-lg border overflow-hidden mb-1.5 relative bg-secondary">
+                    <img
+                      src={ch.illustrationImg || assetUrl('images/ill-canal.jpg')}
+                      alt={ch.illustration || ch.title}
+                      className="m-zoom-img absolute inset-0 w-full h-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setIllBusyId(ch.id)
+                        void regenIllustration(ch.id).finally(() => setIllBusyId(null))
+                      }}
+                      className={cn(
+                        'absolute inset-0 bg-black/50 transition-opacity flex items-center justify-center cursor-pointer',
+                        busy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                      )}
+                    >
+                      <span className="text-white text-xs inline-flex items-center gap-1">
+                        {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                        {busy ? '绘制中' : '重绘'}
+                      </span>
+                    </button>
+                  </div>
+                  <div className="text-xs font-medium truncate">{ch.illustration || ch.title}</div>
+                  <div className="text-xs text-muted-foreground">{ch.no}</div>
                 </div>
-                <div className="text-xs font-medium truncate">{ch.illustration}</div>
-                <div className="text-xs text-muted-foreground">{ch.no}</div>
-              </div>
-            ))}
+              )
+            })}
           </div>
           <p className="mt-3.5 text-xs text-muted-foreground leading-relaxed rounded-lg bg-secondary/65 px-3.5 py-2.5">
             配图按章节语义生成并保留生成记录；纪实照片与 AI 插画在正式交付物中分别标注，避免将虚构画面作为新闻事实证据。
@@ -249,13 +339,13 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
           <h3 className="font-serif-cn font-bold flex items-center gap-2 text-base">
             <span>章节有声读物</span>
             <Badge
-              variant={readyCount === chapters.length ? 'secondary' : 'outline'}
+              variant={readyCount === chaptersList.length ? 'secondary' : 'outline'}
               className={cn(
                 'text-xs font-normal tabular-nums',
-                readyCount < chapters.length && 'border-amber-300 text-amber-800 bg-amber-50/70'
+                readyCount < chaptersList.length && 'border-amber-300 text-amber-800 bg-amber-50/70'
               )}
             >
-              已完成 {readyCount}/{chapters.length} 章
+              已完成 {readyCount}/{chaptersList.length} 章
             </Badge>
           </h3>
 
@@ -264,40 +354,46 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
               variant="outline"
               size="sm"
               className="h-8 text-xs gap-1.5"
-              disabled={batchBusy || readyCount === chapters.length}
+              disabled={batchBusy || readyCount === chaptersList.length}
               onClick={() => {
                 setBatchBusy(true)
                 readyAllAudio()
-                schedule(() => {
-                  setBatchBusy(false)
-                  showToast(`已按音色「${voice}」生成全部章节音频，可逐章试听`)
-                }, 1900)
+                if (!backendConnected) {
+                  schedule(() => {
+                    setBatchBusy(false)
+                    showToast(`已按音色「${voiceLabel}」生成全部章节音频，可逐章试听`)
+                  }, 1900)
+                }
               }}
             >
               {batchBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              <span>{batchBusy ? '生成中…' : readyCount === chapters.length ? '音频已就绪' : '生成全部音频'}</span>
+              <span>{batchBusy ? '合成中…' : readyCount === chaptersList.length ? '音频已就绪' : '生成全部音频'}</span>
             </Button>
 
             <label className="flex items-center gap-2 text-xs">
               <span className="text-muted-foreground">合成音色</span>
               <select
-                value={voice}
+                value={voicePreset}
                 onChange={(e) => {
-                  setVoice(e.target.value)
-                  showToast(`音色已切换为「${e.target.value}」，重新生成后生效`, 'info')
+                  setVoicePreset(e.target.value)
+                  const lbl = voiceOptions.find((v) => v.id === e.target.value)?.label ?? e.target.value
+                  showToast(`音色已切换为「${lbl}」，重新生成后生效`, 'info')
                 }}
                 className="rounded-md border bg-card px-2.5 py-1.5 text-xs outline-none cursor-pointer"
               >
-                {voices.map((v) => <option key={v}>{v}</option>)}
+                {voiceOptions.map((v) => (
+                  <option key={v.id} value={v.id}>{v.label}</option>
+                ))}
               </select>
             </label>
           </div>
         </div>
 
         <div className="bg-card border rounded-xl divide-y">
-          {chapters.map((ch) => {
+          {chaptersList.map((ch) => {
             const st = audioState[ch.id]
             const isPlaying = playing === ch.id
+            const dur = audioDurations[ch.id] || ch.audio?.duration || '00:00'
             return (
               <div key={ch.id} className="flex items-center gap-4 px-5 py-3.5">
                 <button
@@ -331,13 +427,15 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-muted-foreground">合成音色「{voice}」</div>
+                  <div className="text-xs text-muted-foreground">
+                    合成音色「{voiceLabel}」{audioUrls[ch.id] ? ' · 真实语音已就绪' : ''}
+                  </div>
                 </div>
 
                 <div className="ml-auto flex items-center gap-3 shrink-0">
                   {regenerating === ch.id ? (
                     <span className="text-xs text-muted-foreground w-40 text-right inline-flex items-center justify-end gap-1.5">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />重新生成中…
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />语音合成中…
                     </span>
                   ) : isPlaying ? (
                     <div className="flex items-center gap-2.5 w-40 justify-end">
@@ -348,21 +446,21 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
                         />
                       </div>
                       <span className="text-xs text-primary tabular-nums">
-                        00:{String(playTick).padStart(2, '0')}
+                        {String(Math.floor(playTick / 60)).padStart(2, '0')}:{String(playTick % 60).padStart(2, '0')}
                       </span>
                     </div>
                   ) : (
                     <span className={cn('text-xs w-40 text-right tabular-nums', st === 'ready' ? 'text-muted-foreground' : 'text-amber-800')}>
-                      {st === 'ready' ? `时长 ${ch.audio?.duration}` : '未生成，点右侧生成'}
+                      {st === 'ready' ? `时长 ${dur}` : '未生成，点右侧生成'}
                     </span>
                   )}
 
                   <button
                     type="button"
                     className="w-8 h-8 rounded-md hover:bg-accent flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40 cursor-pointer"
-                    title="重新生成"
+                    title="生成/重新合成章节音频"
                     aria-label={`重新生成 ${ch.title} 音频`}
-                    disabled={regenerating === ch.id}
+                    disabled={regenerating === ch.id || batchBusy}
                     onClick={() => regen(ch.id)}
                   >
                     <RefreshCw className={cn('w-3.5 h-3.5', regenerating === ch.id && 'animate-spin')} />
@@ -403,13 +501,15 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
             </div>
             <div className="min-w-0">
               <div className="font-medium text-sm">H5 移动阅读作品</div>
-              <div className="text-xs text-muted-foreground mt-0.5">图文 + 有声融合 · 二维码受控分享</div>
+              <div className="text-xs text-muted-foreground mt-0.5">
+                {hasSharePin ? '已启用访问密码 · 二维码受控分享' : '图文 + 有声融合 · 独立链接与二维码分享'}
+              </div>
             </div>
             <div className="ml-auto flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setQrOpen(true)}
-                title="查看二维码"
+                title="查看分享二维码"
                 aria-label="查看 H5 阅读二维码"
                 className="p-1.5 rounded-md hover:bg-accent text-foreground/75 hover:text-foreground transition-colors cursor-pointer"
               >
@@ -443,7 +543,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
           >
             {completion.produce ? '可交付' : '待完备'}
           </Badge>
-          <span className="ml-auto text-xs text-muted-foreground">可通过底部「打包下载全部成果」统一导出</span>
+          <span className="ml-auto text-xs text-muted-foreground">可通过底部「打包下载全部成果」统一导出 ZIP</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -497,7 +597,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
 
         <p className="mt-3 text-xs text-muted-foreground leading-relaxed">
           {completion.produce
-            ? '清单已齐备，点击底部「打包下载全部成果」即可导出交付清单包。'
+            ? '清单已齐备，点击底部「打包下载全部成果」即可导出包含图文排版稿、审校批注稿、封面插画与章节 MP3 的完整 ZIP 包。'
             : '补齐选定封面与全部章节有声后，底部打包交付按钮将自动启用。'}
         </p>
       </section>
@@ -521,6 +621,16 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
             >
               关闭预览
             </Button>
+            {bookHtmlDownloadUrl && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="bg-transparent text-white/90 border-white/25 hover:bg-white/10 hover:text-white gap-1.5"
+                onClick={() => downloadRow('PDF 图文作品')}
+              >
+                <Download className="w-3.5 h-3.5" />导出排版稿
+              </Button>
+            )}
             <Button
               size="sm"
               onClick={() => {
@@ -553,10 +663,9 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
           </button>
         </div>
         <div className="p-6 flex gap-6 justify-center flex-wrap">
-          {/* 封面页 */}
           <div className="w-64 shrink-0 aspect-[3/4.2] rounded shadow-xl relative overflow-hidden flex flex-col items-center justify-center bg-[#26211b]">
             <img
-              src={coverCandidates.find((c) => c.id === cover)?.img ?? coverCandidates[0].img}
+              src={coversList.find((c) => c.id === cover)?.img ?? coversList[0]?.img}
               alt={`《${workTitle}》封面`}
               className="absolute inset-0 w-full h-full object-cover"
             />
@@ -564,14 +673,19 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
             <span className="writing-vertical font-serif-cn text-2xl font-bold text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)] relative">
               {workTitle}
             </span>
-            <span className="mt-6 text-white/90 text-xs font-serif-cn relative drop-shadow">{work.author} 著</span>
+            <span className="mt-6 text-white/90 text-xs font-serif-cn relative drop-shadow">{workAuthor} 著</span>
           </div>
 
-          {/* 内文样页 */}
           <div className="w-64 shrink-0 aspect-[3/4.2] rounded shadow-xl bg-[#fdfaf3] text-[#26211b] p-6 overflow-hidden">
-            <div className="font-serif-cn font-bold text-sm mb-1">第一章 巷陌光阴</div>
-            <div className="text-xs text-[#7c715e] mb-3">平江路记事：一条古巷的三十年</div>
-            <img src={assetUrl('images/ill-canal.jpg')} alt="水巷·晨" className="h-24 w-full object-cover rounded mb-3" />
+            <div className="font-serif-cn font-bold text-sm mb-1">
+              {chaptersList[0]?.no ?? '第一章'} {chaptersList[0]?.title ?? ''}
+            </div>
+            <div className="text-xs text-[#7c715e] mb-3 truncate">{chaptersList[0]?.intro}</div>
+            <img
+              src={chaptersList[0]?.illustrationImg || assetUrl('images/ill-canal.jpg')}
+              alt="章节配图"
+              className="h-24 w-full object-cover rounded mb-3"
+            />
             {[92, 100, 100, 96, 100, 88, 100, 62].map((w, i) => (
               <div key={i} className="h-1.5 rounded-full bg-[#e3dac6] mb-2" style={{ width: `${w}%` }} />
             ))}
@@ -580,24 +694,52 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
         </div>
       </Modal>
 
-      {/* 二维码分享弹窗 */}
+      {/* H5 分享与访问密码弹窗 */}
       <Modal
         open={qrOpen}
         onClose={() => setQrOpen(false)}
-        title="H5 阅读入口"
-        width={380}
+        title="H5 阅读分享入口"
+        width={420}
         bodyClassName="px-6 py-5 flex flex-col items-center"
       >
-        <FakeQr />
-        <p className="mt-4 text-xs text-muted-foreground text-center leading-relaxed">
-          受控预览入口 · 仅供作者与审核人员扫码检查
-          <br />
-          面向公众展示须由合规运营主体完成发布授权
+        <DeterministicQr text={shareUrl} />
+        <p className="mt-3 text-xs text-muted-foreground text-center break-all bg-secondary/60 px-3 py-2 rounded-md w-full">
+          {shareUrl}
         </p>
+
+        {backendConnected && (
+          <div className="mt-4 w-full border-t pt-3.5 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <Lock className="w-3.5 h-3.5 text-primary" />
+              <span>受控访问密码（可选）</span>
+              {hasSharePin && <Badge variant="secondary" className="text-[10px] ml-auto">已开启</Badge>}
+            </div>
+            <div className="flex gap-2">
+              <input
+                value={pinDraft}
+                onChange={(e) => setPinDraft(e.target.value)}
+                placeholder={hasSharePin ? '输入新密码或留空取消' : '设置 4-8 位访问密码'}
+                className="flex-1 h-8 rounded-md border bg-background px-2.5 text-xs outline-none focus:border-primary"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs shrink-0"
+                onClick={() => {
+                  void updateSharePin(pinDraft.trim() || null)
+                  setPinDraft('')
+                }}
+              >
+                {pinDraft.trim() ? '保存密码' : hasSharePin ? '取消密码' : '无密码公开'}
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="mt-4 w-full flex gap-2">
           <Button variant="outline" size="sm" className="flex-1 gap-1.5" onClick={copyShareLink}>
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copied ? '已复制' : '复制链接'}</span>
+            <span>{copied ? '已复制' : '复制分享链接'}</span>
           </Button>
           <Button
             size="sm"

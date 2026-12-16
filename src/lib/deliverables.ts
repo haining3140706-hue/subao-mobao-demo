@@ -1,7 +1,7 @@
-import { bookMeta, chapters, work } from '@/data/mock'
-import type { ErrataItem } from '@/types'
+import { bookMeta, chapters as seedChapters, work } from '@/data/mock'
+import type { Chapter, ErrataItem } from '@/types'
 
-/** 浏览器端落地一个文本文件（演示环境无后端，交付物为清单 / 占位文件） */
+/** 浏览器端落地一个文本文件 */
 export function downloadText(filename: string, content: string, type = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type })
   const a = document.createElement('a')
@@ -31,13 +31,13 @@ export interface DeliverableRow {
 
 export interface CtxInput {
   title: string
-  /** 新建草稿：口径用本次导入的数据，不沿用预置作品的汇总 */
   draft: boolean
-  /** 当前稿件数（草稿为已导入数） */
   articles: number
   errata: ErrataItem[]
   pdfConfirmedAt: string | null
   audioState: Record<string, 'ready' | 'pending'>
+  chaptersList?: Chapter[]
+  audioDurations?: Record<string, string>
 }
 
 const minutesOf = (duration?: string) => {
@@ -46,25 +46,34 @@ const minutesOf = (duration?: string) => {
 }
 
 /** 已就绪章节的音频总时长（分钟）：首页、交付清单共用 */
-export const audioMinutesOf = (state: Record<string, 'ready' | 'pending'>) =>
-  Math.round(chapters.filter((c) => state[c.id] === 'ready').reduce((sum, c) => sum + minutesOf(c.audio?.duration), 0))
+export const audioMinutesOf = (
+  state: Record<string, 'ready' | 'pending'>,
+  list: Chapter[] = seedChapters,
+  durations?: Record<string, string>
+) =>
+  Math.round(
+    list
+      .filter((c) => state[c.id] === 'ready')
+      .reduce((sum, c) => sum + minutesOf(durations?.[c.id] ?? c.audio?.duration), 0)
+  )
 
 /** 交付口径的唯一来源：成果清单、底部打包按钮、清单文本三处共用 */
 export function makeCtx(i: CtxInput): DeliverableCtx {
-  const ready = chapters.filter((c) => i.audioState[c.id] === 'ready')
-  const minutes = audioMinutesOf(i.audioState)
+  const list = i.chaptersList?.length ? i.chaptersList : seedChapters
+  const ready = list.filter((c) => i.audioState[c.id] === 'ready')
+  const minutes = audioMinutesOf(i.audioState, list, i.audioDurations)
   return {
     title: i.title,
     errata: i.errata,
     pdfConfirmedAt: i.pdfConfirmedAt,
-    audioMeta: `${chapters.length} 章 · 已完成 ${ready.length} 章${ready.length ? ` · 约 ${minutes} 分钟` : ''}`,
-    audioReady: ready.length === chapters.length,
+    audioMeta: `${list.length} 章 · 已完成 ${ready.length} 章${ready.length ? ` · 约 ${Math.max(1, minutes)} 分钟` : ''}`,
+    audioReady: list.length > 0 && ready.length === list.length,
     pdfMeta: i.draft
-      ? `${chapters.length} 章 · 页数与体积待正文定稿后生成`
-      : `${chapters.length} 章 · ${bookMeta.pdfPages} 页 · 全彩插图 · ${bookMeta.pdfMB} MB`,
+      ? `${list.length} 章 · 支持在线排版导出（打印另存 PDF）`
+      : `${list.length} 章 · ${bookMeta.pdfPages} 页 · 全彩插图 · ${bookMeta.pdfMB} MB`,
     scale: i.draft
-      ? `${i.articles} 篇 · 待编纂`
-      : `${work.stats.articles} 篇 · ${work.stats.words} · ${work.stats.chapters} 章`,
+      ? `${i.articles} 篇 · ${list.length} 章`
+      : `${i.articles || work.stats.articles} 篇 · ${work.stats.words} · ${list.length} 章`,
   }
 }
 
@@ -96,7 +105,6 @@ export function buildDeliverables(ctx: DeliverableCtx): DeliverableRow[] {
   ]
 }
 
-/** 打包下载用的清单文本（演示环境以此代表打包结果） */
 export function buildManifest(ctx: DeliverableCtx) {
   const rows = buildDeliverables(ctx)
   return `《${ctx.title}》成果交付清单
@@ -108,7 +116,6 @@ export function buildManifest(ctx: DeliverableCtx) {
 ${rows.map((r, i) => `  ${i + 1}. ${r.name} —— ${r.meta}${r.state ? `（${r.state}）` : ''}`).join('\n')}
 
 二、说明
-  本文件为演示环境生成的清单，实际交付物（PDF / H5 / 音频包）在正式环境由生成服务产出。
   素材权属：全部稿件已取得作者授权；AI 生成插画与生成内容均已显式标识。
 `
 }

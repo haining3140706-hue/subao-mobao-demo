@@ -14,19 +14,37 @@ export interface Material {
   words: number
   source: string
   tags: string[]
+  customTags?: string[]
+  content?: string
+  filename?: string
+  recycled?: boolean
   duplicated?: boolean
   chapterId?: string
+  authorized?: boolean
 }
 
 export interface Chapter {
   id: string
+  sortOrder?: number
   no: string
   title: string
   intro: string
   words: number
-  audio?: { duration: string; status: 'ready' | 'pending' }
+  contentHtml?: string
+  composeMode?: ComposeMode
+  audio?: { duration: string; status: 'ready' | 'pending'; url?: string }
   illustration?: string
   illustrationImg?: string
+  illustrationIsAi?: boolean
+}
+
+export interface CoverCandidate {
+  id: string
+  name: string
+  img: string
+  palette: string[]
+  desc: string
+  isAi?: boolean
 }
 
 export interface ErrataItem {
@@ -58,4 +76,40 @@ export interface WorkInfo {
     chapters: number
     audioMinutes: number
   }
+}
+
+export interface WorkSummary {
+  id: string
+  title: string
+  author: string
+  authorRole: string
+  template: string
+  theme: string
+  draft: boolean
+  shareCode: string
+  coverUrl: string
+  stats: {
+    articles: number
+    wordsNum: number
+    chapters: number
+    audioReady: number
+  }
+  updatedAt: string
+}
+
+export interface SessionUser {
+  id: string
+  email: string | null
+  displayName: string
+  isGuest: boolean
+}
+
+export interface ServerCapabilities {
+  database: 'postgresql' | 'pglite'
+  llm: boolean
+  llmModel: string
+  image: boolean
+  imageProvider: string
+  tts: boolean
+  ttsProvider: string
 }

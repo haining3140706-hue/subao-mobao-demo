@@ -4,7 +4,7 @@ import Seal from '@/components/Seal'
 import Modal from '@/components/Modal'
 import { StepSidebar, StepStrip } from '@/components/StepNav'
 import StepActionBar from '@/components/StepActionBar'
-import { chapters, work } from '@/data/mock'
+import { work } from '@/data/mock'
 import { STEP_ORDER, stepName, stepsMissing } from '@/data/steps'
 import type { StepId } from '@/types'
 import { countWords, useDemo } from '@/store/demo'
@@ -27,14 +27,14 @@ interface Props {
 
 export default function Workspace({ step, chapter, onNavigate, onHome, onOpenReader }: Props) {
   const {
-    workTitle, workTemplate, draft,
-    completion, showToast,
+    backendConnected, workTitle, workAuthor, workTemplate, draft,
+    completion, showToast, chaptersList,
     chapterModes, setChapterMode,
     composeChapter, setComposeChapter,
     outlineStep, setOutlineStep,
     outlineConfirmed, confirmOutline,
-    uploads, content, errata, pdfConfirmedAt, audioState,
-    materialPool, recycled,
+    uploads, content, errata, pdfConfirmedAt, audioState, audioDurations,
+    materialPool, recycled, bundleDownloadUrl,
   } = useDemo()
 
   const [pending, setPending] = useState<StepId | null>(null)
@@ -44,13 +44,18 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
     if (chapter) setComposeChapter(chapter)
   }, [chapter, setComposeChapter])
 
+  const effectiveChapter =
+    chaptersList.some((c) => c.id === (chapter ?? composeChapter))
+      ? (chapter ?? composeChapter)
+      : (chaptersList[0]?.id ?? 'c1')
+
   const requestStep = (target: StepId) => {
     if (target === step) return
     if (stepsMissing(target, completion).length) {
       setPending(target)
       return
     }
-    onNavigate(target, target === 'compose' ? (chapter ?? composeChapter) : undefined)
+    onNavigate(target, target === 'compose' ? effectiveChapter : undefined)
   }
 
   const goNext = () => {
@@ -59,6 +64,14 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
   }
 
   const packAll = () => {
+    if (bundleDownloadUrl) {
+      const a = document.createElement('a')
+      a.href = bundleDownloadUrl
+      a.download = `《${workTitle}》成果交付包.zip`
+      a.click()
+      showToast(`正在打包下载《${workTitle}》完整成果包（ZIP）`)
+      return
+    }
     downloadText(
       `《${workTitle}》成果交付清单.txt`,
       buildManifest(
@@ -69,6 +82,8 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
           errata,
           pdfConfirmedAt,
           audioState,
+          chaptersList,
+          audioDurations,
         })
       )
     )
@@ -76,22 +91,20 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
   }
 
   const goCompose = (chapterId?: string) => {
-    const target = chapterId ?? composeChapter
+    const target = chapterId ?? effectiveChapter
     setComposeChapter(target)
     onNavigate('compose', target)
   }
 
   const doneCount = STEP_ORDER.filter((s) => completion[s]).length
-  const liveArticleCount = draft
-    ? uploads.length
-    : materialPool.filter((m) => !recycled.includes(m.id)).length + uploads.length
-  const draftWords = chapters.reduce((sum, c) => sum + countWords(content[c.id] ?? ''), 0)
+  const liveArticleCount =
+    materialPool.filter((m) => !recycled.includes(m.id)).length + uploads.length
+  const liveWords = chaptersList.reduce((sum, c) => sum + countWords(content[c.id] ?? ''), 0)
 
   return (
     <div className="h-dvh flex flex-col paper-texture overflow-hidden">
       <a className="skip-link" href="#main-content">跳至主内容</a>
 
-      {/* 顶部栏：不透明宣纸白底 + 1px 细线 */}
       <header className="border-b bg-card sticky top-0 z-20 shrink-0">
         <div className="px-4 sm:px-5 h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -121,7 +134,7 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
               已完成 {doneCount}/{STEP_ORDER.length}
             </span>
             <span className="hidden md:inline-block w-px h-4 bg-border" />
-            <span className="text-xs text-muted-foreground hidden md:inline">作者：{work.author}</span>
+            <span className="text-xs text-muted-foreground hidden md:inline">作者：{workAuthor}</span>
             <Button
               variant="outline"
               size="sm"
@@ -136,11 +149,9 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
         </div>
       </header>
 
-      {/* 窄屏横向步骤条 */}
       <StepStrip step={step} completion={completion} onSelect={requestStep} />
 
       <div className="flex flex-1 min-h-0">
-        {/* 桌面端侧栏 */}
         <aside className="w-64 shrink-0 border-r bg-sidebar-background hidden lg:flex flex-col">
           <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin p-4">
             <div className="text-xs font-medium text-muted-foreground px-3 mb-2.5">作品形成流程</div>
@@ -161,12 +172,12 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
                 <div className="flex justify-between">
                   <dt className="text-muted-foreground">书稿规模</dt>
                   <dd className="tabular-nums font-medium">
-                    {draft ? (draftWords > 0 ? `${draftWords} 字` : '待编纂') : work.stats.words}
+                    {backendConnected || draft ? (liveWords > 0 ? `${liveWords} 字` : '待编纂') : work.stats.words}
                   </dd>
                 </div>
                 <div className="flex justify-between">
                   <dt className="text-muted-foreground">章节结构</dt>
-                  <dd className="tabular-nums font-medium">{work.stats.chapters} 章</dd>
+                  <dd className="tabular-nums font-medium">{chaptersList.length} 章</dd>
                 </div>
               </dl>
               <div className="mt-3 h-1.5 rounded-full bg-secondary overflow-hidden">
@@ -179,7 +190,6 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
           </div>
         </aside>
 
-        {/* 主内容区 */}
         <main id="main-content" className="flex-1 min-w-0 overflow-y-auto scrollbar-thin px-4 sm:px-6 pt-6 flex flex-col">
           <div className="max-w-5xl mx-auto w-full flex-1">
             {step === 'materials' && <Materials />}
@@ -199,12 +209,12 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
             )}
             {step === 'compose' && (
               <Compose
-                chapterId={chapter ?? composeChapter}
+                chapterId={effectiveChapter}
                 onChapterChange={(id) => {
                   setComposeChapter(id)
                   onNavigate('compose', id)
                 }}
-                mode={chapterModes[chapter ?? composeChapter] ?? 'assist'}
+                mode={chapterModes[effectiveChapter] ?? 'assist'}
                 onBackToOutline={() => onNavigate('outline')}
               />
             )}
@@ -221,7 +231,6 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
         </main>
       </div>
 
-      {/* 跳步缺项确认 */}
       <Modal
         open={!!pending}
         onClose={() => setPending(null)}
@@ -236,7 +245,7 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
               onClick={() => {
                 const t = pending
                 setPending(null)
-                if (t) onNavigate(t, t === 'compose' ? composeChapter : undefined)
+                if (t) onNavigate(t, t === 'compose' ? effectiveChapter : undefined)
               }}
             >
               <span>仍要前往</span>
@@ -255,7 +264,7 @@ export default function Workspace({ step, chapter, onNavigate, onHome, onOpenRea
             </p>
           </div>
           <div className="mt-4 rounded-lg bg-secondary/70 px-3.5 py-2.5 text-xs text-muted-foreground leading-relaxed">
-            演示说明：跳步仅作提醒不做强拦，正式环境可由作品模板配置为前置强校验。
+            提示：跳步仅作提醒不做强拦，随时可返回前一步补齐。
           </div>
         </div>
       </Modal>

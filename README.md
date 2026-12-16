@@ -1,13 +1,24 @@
-# 苏报墨宝 · 网页端 Demo
+# 苏报墨宝 · 全栈数字出版 MVP
 
-“人人都是出版家” AI 智能编纂与数字作品服务平台 —— 网页端演示（纯前端，数据为演示模拟）。
+“人人都是出版家” AI 智能编纂与数字作品服务平台 —— 现已具备完整前后端（React 19 + Node.js Hono + PostgreSQL / PGlite + DeepSeek + AI 生图 + 中文 TTS 有声合成 + ZIP 打包 + H5 受控分享），同时保留纯静态演示降级能力。
 
-## 运行
+## 快速启动（本机零配置运行）
 
 ```bash
-npm install
-npm run dev        # 开发预览
-npm run build      # 构建到 dist/
+cp .env.example .env          # 可选：填入 DeepSeek / 生图 API Key（不填也可运行本地持久化与免 Key 中文有声）
+npm install && npm --prefix server install
+npm run build:all
+npm start                     # 访问 http://127.0.0.1:3001
+```
+
+> 云服务器 Docker Compose（PostgreSQL 16 + Node.js）一键上线步骤详见 [DEPLOY.md](./DEPLOY.md)。
+
+## 原前端演示运行
+
+```bash
+npm run dev        # 前端开发模式（自动代理 /api 与 /uploads 到 3001）
+npm run dev:server # 后端热重载开发模式
+npm run build      # 构建前端到 dist/
 ```
 
 ## Demo 内容

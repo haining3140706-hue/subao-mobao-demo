@@ -5,7 +5,6 @@ import {
   Wand2, FileSignature, BookOpen, ChevronRight, Settings2, RefreshCw,
   Trash2, FastForward, AlertTriangle, CornerDownRight,
 } from 'lucide-react'
-import { chapters } from '@/data/mock'
 import { useDemo } from '@/store/demo'
 import type { ComposeMode } from '@/types'
 import { composeModeMeta } from '@/data/composeModes'
@@ -42,7 +41,7 @@ const slashCommandsByMode: Record<ComposeMode, { name: string; desc: string }[]>
   ],
 }
 
-const aiResults: Record<string, string> = {
+const fallbackAiResults: Record<string, string> = {
   润色: '这条古巷，八百年前就躺在《平江图》上；八百年后，它仍醒得比整个城市都早。',
   扩写: '这条八百年前就躺在《平江图》上的古巷，醒得比整个城市都早。河水还是宋代的走向，石桥还是明清的式样，而巷子里的人家，已经在晨光里生起了新一天的炉火。',
   缩写: '八百年古巷，醒得比城市早。',
@@ -71,6 +70,7 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
   const [fontSize, setFontSize] = useState('16')
   const [formats, setFormats] = useState({ b: false, i: false, u: false })
   const [writing, setWriting] = useState<'idle' | 'running' | 'done'>('idle')
+  const [slashBusy, setSlashBusy] = useState(false)
   const editorRef = useRef<HTMLDivElement>(null)
 
   const [floatPos, setFloatPos] = useState<{ x: number; y: number; above: boolean } | null>(null)
@@ -79,6 +79,7 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
   const slashRange = useRef<Range | null>(null)
   const [aiState, setAiState] = useState<'menu' | 'running' | 'result'>('menu')
   const [aiAction, setAiAction] = useState('')
+  const [aiResultText, setAiResultText] = useState('')
   const [slashPos, setSlashPos] = useState<{ x: number; y: number } | null>(null)
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [missingArticle, setMissingArticle] = useState<{ title: string; date: string; words: number } | null>(null)
@@ -86,12 +87,12 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
   const aiTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const {
-    workTitle, content, setContent, versions, materialPool,
-    saveVersion: pushVersion, restoreVersion, showToast,
+    backendConnected, workTitle, chaptersList, content, setContent, versions, materialPool,
+    saveVersion: pushVersion, restoreVersion, runAiCompose, showToast,
   } = useDemo()
 
-  const activeChapter = chapters.find((c) => c.id === chapterId)
-  const nextChapter = chapters[chapters.findIndex((c) => c.id === chapterId) + 1]
+  const activeChapter = chaptersList.find((c) => c.id === chapterId)
+  const nextChapter = chaptersList[chaptersList.findIndex((c) => c.id === chapterId) + 1]
 
   const updateCount = useCallback(() => {
     const text = editorRef.current?.innerText ?? ''
@@ -111,7 +112,6 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     }
   }, [])
 
-  // 切章时加载正文，不在输入中回写避免打断光标
   useEffect(() => {
     if (editorRef.current) {
       editorRef.current.innerHTML = content[chapterId] ?? '<p>（本章待编纂）</p>'
@@ -128,7 +128,6 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     onChapterChange(id)
   }
 
-  // 同步工具栏加粗/斜体/下划线状态
   useEffect(() => {
     const syncFormats = () => {
       const sel = window.getSelection()
@@ -143,7 +142,6 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     return () => document.removeEventListener('selectionchange', syncFormats)
   }, [])
 
-  // 划选监听
   useEffect(() => {
     const onUp = (ev: MouseEvent) => {
       if ((ev.target as HTMLElement | null)?.closest?.('[data-ai-panel],[data-slash-panel]')) return
@@ -172,7 +170,6 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     return () => document.removeEventListener('mouseup', onUp)
   }, [])
 
-  // 点击外部关闭斜杠菜单与段落样式菜单
   useEffect(() => {
     if (!slashPos && !styleOpen) return
     const onDown = (e: MouseEvent) => {
@@ -188,7 +185,24 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     if (aiTimer.current) clearTimeout(aiTimer.current)
     setAiAction(action)
     setAiState('running')
-    aiTimer.current = setTimeout(() => setAiState('result'), 950)
+
+    if (backendConnected) {
+      void runAiCompose(chapterId, { action, selectedText: selText })
+        .then((res) => {
+          setAiResultText(res?.text || fallbackAiResults[action] || selText)
+          setAiState('result')
+        })
+        .catch((err) => {
+          showToast((err as Error).message || 'AI 改写失败', 'info')
+          setFloatPos(null)
+        })
+      return
+    }
+
+    aiTimer.current = setTimeout(() => {
+      setAiResultText(fallbackAiResults[action] ?? selText)
+      setAiState('result')
+    }, 950)
   }
 
   const insertMarked = (range: Range, text: string, title: string) => {
@@ -208,7 +222,7 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
   }
 
   const applyResult = () => {
-    const result = aiResults[aiAction] ?? selText
+    const result = aiResultText || fallbackAiResults[aiAction] || selText
     if (selRange.current) {
       insertMarked(selRange.current, result, 'AI 改写 · 作者已确认')
       selRange.current = null
@@ -261,17 +275,9 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     commit()
   }
 
-  const runSlash = (name: string) => {
-    setSlashPos(null)
-    const insert =
-      name === '生成章节导读'
-        ? '\n【章节导读 · AI 草拟待确认】本章三篇报道横跨九十年代，从晨雾写到灯火，记录古巷在时代中的呼吸。\n'
-        : name === '智能续写'
-          ? ' 巷子不怕老，怕的是没人记得它从前的样子——这是采访中一位老先生说的话，三十年过去，我一直记着。'
-          : name === '生成本章初稿'
-            ? `\n${activeChapter?.intro ?? '本章结合既有素材与口述记录整理成篇，展现城市肌理与人物风貌。'}这段初稿由 AI 基于大纲起草，作者可直接删改确认。\n`
-            : `\n【${name} · AI 处理结果已插入】\n`
-    const targetRange = slashRange.current ?? (window.getSelection()?.rangeCount ? window.getSelection()!.getRangeAt(0) : null)
+  const insertTextAtSlash = (insert: string, name: string) => {
+    const targetRange =
+      slashRange.current ?? (window.getSelection()?.rangeCount ? window.getSelection()!.getRangeAt(0) : null)
     if (targetRange && editorRef.current?.contains(targetRange.commonAncestorContainer)) {
       insertMarked(targetRange, insert, 'AI 生成内容 · 待作者确认')
     } else if (editorRef.current) {
@@ -284,6 +290,43 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     editorRef.current?.focus()
     commit()
     showToast(`「${name}」已生成并插入，AI 内容已标识，需作者确认后入稿`)
+  }
+
+  const runSlash = (name: string) => {
+    setSlashPos(null)
+    if (backendConnected) {
+      setSlashBusy(true)
+      const surroundingText = (editorRef.current?.innerText ?? '').slice(-1000)
+      const actionKey =
+        name === '智能续写'
+          ? '继续写'
+          : name === '生成本章初稿'
+            ? 'draft'
+            : name === '润色本段'
+              ? '润色'
+              : name === '精简重复'
+                ? '缩写'
+                : name
+      void runAiCompose(chapterId, { action: actionKey, surroundingText })
+        .then((res) => {
+          insertTextAtSlash(res?.text || '', name)
+        })
+        .catch((err) => {
+          showToast((err as Error).message || 'AI 指令执行失败', 'info')
+        })
+        .finally(() => setSlashBusy(false))
+      return
+    }
+
+    const insert =
+      name === '生成章节导读'
+        ? '\n【章节导读 · AI 草拟待确认】本章三篇报道横跨九十年代，从晨雾写到灯火，记录古巷在时代中的呼吸。\n'
+        : name === '智能续写'
+          ? ' 巷子不怕老，怕的是没人记得它从前的样子——这是采访中一位老先生说的话，三十年过去，我一直记着。'
+          : name === '生成本章初稿'
+            ? `\n${activeChapter?.intro ?? '本章结合既有素材与口述记录整理成篇，展现城市肌理与人物风貌。'}这段初稿由 AI 基于大纲起草，作者可直接删改确认。\n`
+            : `\n【${name} · AI 处理结果已插入】\n`
+    insertTextAtSlash(insert, name)
   }
 
   const locateArticle = (title: string) => {
@@ -315,10 +358,40 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     el.querySelector('h3:last-of-type')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
-  /** 辅助创作模式：真正往编辑器写入带标识的初稿段落 */
   const generateChapterDraft = (isRegen = false) => {
     if (writeTimer.current) clearTimeout(writeTimer.current)
     setWriting('running')
+
+    if (backendConnected) {
+      void runAiCompose(chapterId, { action: 'draft' })
+        .then((res) => {
+          const el = editorRef.current
+          if (el && res) {
+            if (isRegen) {
+              el.querySelectorAll('[data-ai-draft="1"]').forEach((n) => n.remove())
+            }
+            const wrapped = `<div data-ai-draft="1"><span class="ai-mark" title="AI 初稿 · 待作者确认">${res.html || `<p>${escapeHtml(res.text)}</p>`}</span></div>`
+            if (el.innerText.trim() === '（本章待编纂）' || el.innerText.trim() === '') {
+              el.innerHTML = wrapped
+            } else {
+              el.insertAdjacentHTML('beforeend', wrapped)
+            }
+            commit()
+          }
+          setWriting('done')
+          showToast(
+            isRegen
+              ? '已重新生成本章初稿并更新至编辑区'
+              : '本章正文初稿已生成并写入编辑区，AI 内容已标识，请逐项确认'
+          )
+        })
+        .catch((err) => {
+          setWriting('idle')
+          showToast((err as Error).message || '生成初稿失败', 'info')
+        })
+      return
+    }
+
     writeTimer.current = setTimeout(() => {
       const el = editorRef.current
       if (el) {
@@ -397,7 +470,7 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
         <div>
           <h2 className="font-serif-cn text-2xl font-bold tracking-tight">章节编纂</h2>
           <p className="text-sm text-muted-foreground mt-1">
-            划选文字唤起 AI 改写，输入「/」唤起智能写作指令；改稿即时暂存，切章不丢稿
+            划选文字唤起 AI 改写，输入「/」唤起智能写作指令；改稿自动持久化保存，切章不丢稿
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -413,11 +486,15 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
         </div>
       </div>
 
-      {/* 本章编纂方式条 */}
       <div className="flex flex-wrap items-center gap-2.5 mt-4 mb-4 rounded-xl border bg-card px-4 py-2.5">
         <span className="text-xs text-muted-foreground shrink-0">本章编纂方式</span>
         <Badge className="text-xs font-normal">{composeModeMeta[mode].name}</Badge>
         <span className="text-xs text-muted-foreground">{composeModeMeta[mode].desc}</span>
+        {slashBusy && (
+          <span className="inline-flex items-center gap-1.5 text-xs text-primary">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />AI 正在撰写…
+          </span>
+        )}
         <button
           onClick={onBackToOutline}
           className="ml-auto text-xs text-primary font-medium hover:underline inline-flex items-center gap-1 shrink-0 cursor-pointer"
@@ -433,11 +510,10 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
       )}
 
       <div className="flex flex-col lg:flex-row gap-4">
-        {/* 目录树 */}
         <aside className="w-full lg:w-52 shrink-0 bg-card border rounded-xl p-3 self-start">
           <div className="text-xs font-medium text-muted-foreground px-2 mb-2">全书目录</div>
           <div className="flex lg:block gap-1 overflow-x-auto lg:overflow-visible scrollbar-thin">
-            {chapters.map((c) => {
+            {chaptersList.map((c) => {
               const arts = materialPool.filter((m) => m.chapterId === c.id)
               const active = chapterId === c.id
               return (
@@ -471,7 +547,6 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
           </div>
         </aside>
 
-        {/* 编辑器主体 */}
         <div className="flex-1 min-w-0 space-y-4">
           {missingArticle && (
             <div className="rounded-lg border border-amber-300/80 bg-amber-50/75 px-4 py-2.5 flex items-center gap-3">
@@ -496,7 +571,6 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
           )}
 
           <div className="bg-card border rounded-xl overflow-hidden flex flex-col">
-            {/* 富文本工具栏 */}
             <div className="flex items-center gap-1 px-3 py-2 border-b bg-secondary/40 flex-wrap">
               <div className="relative" data-style-menu>
                 <button
@@ -582,7 +656,6 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
               </span>
             </div>
 
-            {/* 稿面编辑区 */}
             <div
               ref={editorRef}
               contentEditable
@@ -597,11 +670,12 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
               style={{ fontSize: `${fontSize}px` }}
             />
 
-            {/* 状态栏 */}
             <div className="flex flex-wrap items-center gap-4 px-4 py-2.5 border-t text-xs text-muted-foreground bg-secondary/30 tabular-nums">
               <span>字数：{wordCount}</span>
               <span>最近保存 {versions[chapterId]?.[0]?.time ?? '—'}</span>
-              <span className="text-emerald-700">改稿即时暂存 · 切换章节不丢失</span>
+              <span className="text-emerald-700">
+                {backendConnected ? '改稿自动落库保存 · 刷新不丢失' : '改稿即时暂存 · 切换章节不丢失'}
+              </span>
               <span className="ml-auto inline-flex items-center gap-1.5 text-foreground/75">
                 <BookOpen className="w-3.5 h-3.5" />
                 {activeChapter?.no} · {activeChapter?.title}
@@ -609,7 +683,6 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
             </div>
           </div>
 
-          {/* 辅助创作模式：真实写入编辑区的 AI 章节写作条 */}
           {mode === 'create' && (
             <div className="rounded-xl border border-sky-300/80 bg-sky-50/60 overflow-hidden">
               <div className="flex items-center gap-2 px-4 pt-3 text-xs text-sky-900">
@@ -701,7 +774,6 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
         </div>
       </div>
 
-      {/* 划选 AI 浮窗 */}
       {floatPos && (
         <div
           data-ai-panel
@@ -739,8 +811,8 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
                 <Sparkles className="w-3 h-3 text-amber-300" />
                 <span>{aiAction}结果</span>
               </div>
-              <p className="text-sm leading-6 whitespace-pre-wrap mb-3.5 font-serif-cn font-normal">
-                {aiResults[aiAction]}
+              <p className="text-sm leading-6 whitespace-pre-wrap mb-3.5 font-serif-cn font-normal max-h-56 overflow-y-auto">
+                {aiResultText}
               </p>
               <div className="flex gap-2">
                 <button
@@ -770,7 +842,6 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
         </div>
       )}
 
-      {/* “/” 智能指令面板（阻止 mousedown 失焦，保留原光标 Range） */}
       {slashPos && (
         <div
           data-slash-panel
@@ -798,14 +869,15 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={insertLiteralSlash}
-              className="text-xs text-muted-foreground hover:text-foreground px-1.5 py-1 rounded hover:bg-accent cursor-pointer"
+              className="text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded hover:bg-accent transition-colors cursor-pointer"
             >
               输入普通「/」
             </button>
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => setSlashPos(null)}
-              className="text-xs text-muted-foreground hover:text-foreground px-1.5 py-1 rounded hover:bg-accent cursor-pointer"
+              className="text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded hover:bg-accent transition-colors cursor-pointer"
             >
               Esc 关闭
             </button>
@@ -813,50 +885,50 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
         </div>
       )}
 
-      {/* 版本记录弹窗 */}
       <Modal
         open={versionsOpen}
         onClose={() => setVersionsOpen(false)}
-        title="版本记录"
+        title={`版本记录 · ${activeChapter?.no ?? ''} ${activeChapter?.title ?? ''}`}
         width={480}
-        bodyClassName="px-6 py-4"
+        bodyClassName="divide-y"
+        footer={<Button variant="outline" size="sm" onClick={() => setVersionsOpen(false)}>关闭</Button>}
       >
-        <div className="space-y-2.5">
-          {(versions[chapterId] ?? []).map((v, i) => (
-            <div key={v.id} className="flex items-center gap-3 rounded-lg border px-4 py-3 bg-background/50">
+        {(versions[chapterId] ?? []).length === 0 ? (
+          <div className="py-12 text-center text-sm text-muted-foreground">
+            本章还没有保存过版本记录，点击右上角「保存本章」即可留下版本快照
+          </div>
+        ) : (
+          (versions[chapterId] ?? []).map((v, i) => (
+            <div key={v.id} className="px-6 py-4 flex items-center gap-3">
               <FileSignature className="w-4 h-4 text-muted-foreground shrink-0" />
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium flex items-center gap-2">
-                  <span className="tabular-nums">{v.label}</span>
-                  {i === 0 && <Badge className="text-[11px] font-normal px-1.5 py-0">当前</Badge>}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-sm tabular-nums">{v.label}</span>
+                  {i === 0 && <Badge variant="secondary" className="text-xs font-normal">最新保存</Badge>}
                 </div>
-                <div className="text-xs text-muted-foreground truncate mt-0.5">{v.time} · {v.note}</div>
+                <div className="text-xs text-muted-foreground mt-0.5">{v.note} · {v.time}</div>
               </div>
-              {i !== 0 && (
-                <button
-                  type="button"
-                  className="ml-auto text-xs text-primary font-medium hover:underline inline-flex items-center gap-1 shrink-0 cursor-pointer"
+              {i > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="ml-auto h-7 text-xs gap-1 shrink-0"
                   onClick={() => {
                     const html = restoreVersion(chapterId, v.id)
                     if (html !== null && editorRef.current) {
                       editorRef.current.innerHTML = html
                       updateCount()
+                      setVersionsOpen(false)
+                      showToast(`已恢复到 ${v.label}，正文内容已更新`)
                     }
-                    setVersionsOpen(false)
-                    showToast(`已恢复至 ${v.label}，编辑区正文已回滚`)
                   }}
                 >
-                  <Undo2 className="w-3.5 h-3.5" />恢复
-                </button>
+                  <Undo2 className="w-3 h-3" />恢复
+                </Button>
               )}
             </div>
-          ))}
-          {(versions[chapterId] ?? []).length === 0 && (
-            <div className="py-10 text-center text-sm text-muted-foreground">
-              本章尚未保存过版本，点击「保存本章」生成首个快照
-            </div>
-          )}
-        </div>
+          ))
+        )}
       </Modal>
     </div>
   )

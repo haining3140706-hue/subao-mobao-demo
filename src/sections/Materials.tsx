@@ -3,6 +3,7 @@ import {
   FileText, FileImage, AlertTriangle, Search, Upload, Tag,
   Eye, Download, Trash2, RotateCcw, CloudUpload, CheckCircle2, Loader2,
 } from 'lucide-react'
+import { apiUrl } from '@/lib/api'
 import { useDemo } from '@/store/demo'
 import Modal from '@/components/Modal'
 import { Badge } from '@/components/ui/badge'
@@ -10,18 +11,18 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
-const filters = ['全部', '市井', '人物', '城市变迁', '美食', '园林', '古巷', '非遗']
+const filters = ['全部', '市井', '人物', '城市变迁', '美食', '园林', '古巷', '非遗', '纪实', '新导入']
 
 type Tab = 'records' | 'recycle'
 
 export default function Materials() {
   const {
-    draft, recycled, recycle, restore, uploads, addUploads,
-    materialPool, customTags, addCustomTag, showToast,
+    backendConnected, activeWorkId, draft, recycled, recycle, restore,
+    uploads, uploadFiles, materialPool, customTags, addCustomTag, showToast,
   } = useDemo()
   const [kw, setKw] = useState('')
   const [tag, setTag] = useState('全部')
-  const [selected, setSelected] = useState<string | null>('m02')
+  const [selected, setSelected] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('records')
   const [uploadOpen, setUploadOpen] = useState(false)
   const [dragOver, setDragOver] = useState(false)
@@ -43,15 +44,38 @@ export default function Materials() {
   })
   const filteredUploads = uploads.filter((u) => !kw || u.name.includes(kw))
 
-  const currentMaterial = active.find((m) => m.id === selected) ?? null
-  const currentUpload = uploads.find((u) => u.id === selected) ?? null
-  const showDupBanner = !draft && recycled.includes('m10')
+  const effectiveSelected =
+    selected && (active.some((m) => m.id === selected) || uploads.some((u) => u.id === selected))
+      ? selected
+      : (active[0]?.id ?? uploads[0]?.id ?? null)
 
-  const fakeUpload = (names: string[]) => {
-    if (!names.length) return
-    addUploads(names)
+  const currentMaterial = active.find((m) => m.id === effectiveSelected) ?? null
+  const currentUpload = uploads.find((u) => u.id === effectiveSelected) ?? null
+  const dupMaterials = active.filter((m) => m.duplicated)
+  const showDupBanner =
+    (!draft && recycled.some((id) => id === 'm10' || id.endsWith('_m10'))) || dupMaterials.length > 0
+
+  const handleFiles = (fileList: File[]) => {
+    if (!fileList.length) return
     setUploadOpen(false)
-    showToast(`已上传 ${names.length} 个文件，AI 正在提取文本…`, 'info')
+    if (backendConnected) {
+      void uploadFiles(fileList)
+    } else {
+      void uploadFiles(fileList)
+      showToast(`已上传 ${fileList.length} 个文件，AI 正在提取文本…`, 'info')
+    }
+  }
+
+  const exportMaterial = (id: string, title: string) => {
+    if (backendConnected && activeWorkId) {
+      const a = document.createElement('a')
+      a.href = apiUrl(`/api/works/${activeWorkId}/materials/${id}/export`)
+      a.download = `${title}.txt`
+      a.click()
+      showToast(`《${title}》正在导出`)
+      return
+    }
+    showToast(`《${title}》已导出为 DOCX`)
   }
 
   const submitTag = (materialId: string) => {
@@ -66,12 +90,11 @@ export default function Materials() {
 
   return (
     <div className="m-enter">
-      {/* 页头 */}
       <div className="flex items-start sm:items-center justify-between gap-4 mb-1.5">
         <div>
           <h2 className="font-serif-cn text-2xl font-bold tracking-tight">素材整理</h2>
           <p className="text-sm text-muted-foreground mt-1">
-            支持 DOCX / TXT / 可提取文字 PDF 及配图导入，自动提取文本、查重并生成标签建议
+            支持 DOCX / TXT / MD 真实文档上传，自动提取正文、统计字数、查重并生成标签建议
           </p>
         </div>
         <Button className="gap-2 shrink-0" onClick={() => setUploadOpen(true)}>
@@ -89,7 +112,7 @@ export default function Materials() {
         onDrop={(e) => {
           e.preventDefault()
           setDragOver(false)
-          fakeUpload(Array.from(e.dataTransfer.files).map((f) => f.name))
+          handleFiles(Array.from(e.dataTransfer.files))
         }}
         className={cn(
           'w-full mt-5 mb-5 rounded-xl border border-dashed bg-card px-5 py-5 flex flex-col sm:flex-row items-center justify-center gap-3 text-center sm:text-left transition-colors cursor-pointer',
@@ -109,7 +132,7 @@ export default function Materials() {
         <div>
           <div className="text-sm font-medium text-foreground">将稿件拖到此处，或点击选择文件上传</div>
           <div className="text-xs text-muted-foreground mt-0.5">
-            支持 txt、docx、可提取文字 pdf，单文件 ≤ 20M，单次最多 20 个文件
+            支持 txt、docx、md，单文件 ≤ 20M，上传后自动提取全文并落库持久化
           </div>
         </div>
       </button>
@@ -156,7 +179,7 @@ export default function Materials() {
             <div key={m.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5">
               <FileText className="w-4 h-4 text-muted-foreground shrink-0" />
               <span className="text-sm font-medium">{m.title}</span>
-              <span className="text-xs text-muted-foreground tabular-nums">{m.words} 字 · 删除于 2026-11-18</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{m.words} 字 · 已移入回收站</span>
               <div className="ml-auto flex gap-2">
                 <Button
                   variant="outline"
@@ -169,22 +192,13 @@ export default function Materials() {
                 >
                   <RotateCcw className="w-3 h-3" />还原
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 text-xs gap-1 text-destructive border-destructive/30 hover:bg-destructive/5"
-                  onClick={() => showToast('演示环境不执行彻底删除', 'info')}
-                >
-                  <Trash2 className="w-3 h-3" />彻底删除
-                </Button>
               </div>
             </div>
           ))}
         </div>
       ) : (
         <>
-          {/* 标签筛选 */}
-          {!draft && (
+          {active.length > 0 && (
             <div className="flex gap-1.5 flex-wrap mb-4" role="group" aria-label="按主题标签筛选">
               {filters.map((f) => (
                 <button
@@ -204,28 +218,32 @@ export default function Materials() {
             </div>
           )}
 
-          {/* 疑似重复提示（仅当对应重复稿仍在回收站且非新建草稿时展示） */}
           {showDupBanner && (
             <div className="mb-4 rounded-lg border border-amber-300/80 bg-amber-50/70 px-4 py-2.5 flex items-center gap-3">
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
               <div className="text-xs sm:text-sm text-amber-950 flex-1 min-w-0">
-                <span className="font-medium">发现 1 组疑似重复篇目：</span>
-                <span className="text-amber-900/90">《葑门横街的菜市场（1997年稿）》已移入回收站，保留 2004 年重写稿。</span>
+                <span className="font-medium">发现疑似重复篇目：</span>
+                <span className="text-amber-900/90">
+                  {dupMaterials.length
+                    ? `《${dupMaterials[0].title}》与库中既有稿件高度相似，建议核对后保留定稿。`
+                    : '《葑门横街的菜市场（1997年稿）》已移入回收站，保留 2004 年重写稿。'}
+                </span>
               </div>
-              <button
-                onClick={() => setTab('recycle')}
-                className="text-xs font-medium text-amber-900 underline underline-offset-4 hover:text-primary shrink-0 cursor-pointer"
-              >
-                查看回收站
-              </button>
+              {bin.length > 0 && (
+                <button
+                  onClick={() => setTab('recycle')}
+                  className="text-xs font-medium text-amber-900 underline underline-offset-4 hover:text-primary shrink-0 cursor-pointer"
+                >
+                  查看回收站
+                </button>
+              )}
             </div>
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
-            {/* 左侧稿件列表 */}
             <div className="lg:col-span-3 bg-card border rounded-xl divide-y max-h-[540px] overflow-y-auto scrollbar-thin">
               {filteredUploads.map((u) => {
-                const isSel = selected === u.id
+                const isSel = effectiveSelected === u.id
                 return (
                   <div
                     key={u.id}
@@ -249,7 +267,7 @@ export default function Materials() {
               })}
 
               {list.map((m) => {
-                const isSel = selected === m.id
+                const isSel = effectiveSelected === m.id
                 const allTags = tagsOf(m.id, m.tags)
                 return (
                   <div
@@ -268,7 +286,6 @@ export default function Materials() {
                           疑似重复
                         </Badge>
                       )}
-                      {/* 操作项：悬停、选中或键盘聚焦时可见 */}
                       <span
                         className={cn(
                           'ml-auto items-center gap-1 shrink-0',
@@ -288,7 +305,7 @@ export default function Materials() {
                           title="导出"
                           aria-label={`导出 ${m.title}`}
                           className="p-1.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
-                          onClick={() => showToast(`《${m.title}》已导出为 DOCX`)}
+                          onClick={() => exportMaterial(m.id, m.title)}
                         >
                           <Download className="w-3.5 h-3.5" />
                         </button>
@@ -325,35 +342,36 @@ export default function Materials() {
               {list.length === 0 && filteredUploads.length === 0 && (
                 <div className="py-16 px-6 text-center">
                   <p className="text-sm text-muted-foreground">
-                    {draft && uploads.length === 0
-                      ? '当前作品还没有导入稿件，请点击上方上传区导入'
+                    {active.length === 0 && uploads.length === 0
+                      ? '当前作品还没有导入稿件，请点击上方上传区导入 .txt 或 .docx 文件'
                       : '没有匹配的稿件，试试更换筛选条件或关键词'}
                   </p>
                 </div>
               )}
             </div>
 
-            {/* 右侧原文预览 */}
             <div className="lg:col-span-2 bg-card border rounded-xl p-5 max-h-[540px] overflow-y-auto scrollbar-thin">
               {currentMaterial ? (
                 <>
                   <div className="flex items-center gap-2 mb-3">
                     <Badge variant="secondary" className="font-normal">{currentMaterial.source}</Badge>
-                    <span className="text-xs text-muted-foreground">已授权 · 上传于 2026-11-15</span>
+                    <span className="text-xs text-muted-foreground">已授权 · {currentMaterial.date}</span>
                   </div>
                   <h3 className="font-serif-cn font-bold text-lg leading-snug mb-1.5">{currentMaterial.title}</h3>
                   <div className="text-xs text-muted-foreground mb-4 tabular-nums">
                     {currentMaterial.date} · {currentMaterial.words} 字
                   </div>
-                  <div className="text-sm leading-7 text-foreground/85 border-l-2 border-primary/40 pl-3.5 mb-5 font-serif-cn font-normal">
-                    {currentMaterial.title.includes('平江路')
-                      ? '清晨六点，平江河上的雾还没有散。摇橹的周阿婆已经从钮家巷的河埠头出发，橹声欸乃，惊起两岸人家檐下的一串鸟鸣……'
-                      : '（正文预览）AI 已完成全文提取与段落结构识别，作者可在此核对原文，确认无误后纳入作品素材库。'}
+                  <div className="text-sm leading-7 text-foreground/85 border-l-2 border-primary/40 pl-3.5 mb-5 font-serif-cn font-normal whitespace-pre-wrap max-h-60 overflow-y-auto scrollbar-thin">
+                    {currentMaterial.content
+                      ? currentMaterial.content.slice(0, 1200)
+                      : currentMaterial.title.includes('平江路')
+                        ? '清晨六点，平江河上的雾还没有散。摇橹的周阿婆已经从钮家巷的河埠头出发，橹声欸乃，惊起两岸人家檐下的一串鸟鸣……'
+                        : '（正文预览）已完成全文提取与段落结构识别，作者可在此核对原文，确认无误后纳入作品素材库。'}
                   </div>
                   <div className="border-t pt-4">
                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-2.5">
                       <Tag className="w-3.5 h-3.5" />
-                      <span>AI 标签建议（可手动补充）</span>
+                      <span>标签建议（可手动补充）</span>
                     </div>
                     <div className="flex gap-1.5 flex-wrap items-center">
                       {tagsOf(currentMaterial.id, currentMaterial.tags).map((t) => (
@@ -385,7 +403,7 @@ export default function Materials() {
                   </div>
                   <div className="mt-4 flex items-center gap-2 rounded-lg bg-secondary/65 px-3 py-2.5">
                     <FileImage className="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span className="text-xs text-muted-foreground">关联配图 2 张（JPG · 已授权）</span>
+                    <span className="text-xs text-muted-foreground">素材权属已登记（支持在作品制作页生成配图）</span>
                   </div>
                 </>
               ) : currentUpload ? (
@@ -399,7 +417,7 @@ export default function Materials() {
                   <h3 className="font-serif-cn font-bold text-lg leading-snug mb-2">{currentUpload.name}</h3>
                   <p className="text-sm text-muted-foreground leading-relaxed border-l-2 border-primary/40 pl-3.5">
                     {currentUpload.status === 'extracting'
-                      ? '平台正在自动识别标题、成稿日期与正文段落，完成后将进入待归类队列。'
+                      ? '平台正在自动识别标题、正文段落与查重比对，完成后将进入稿件库。'
                       : '全文已提取完毕，进入「目录策划」后将由 AI 自动建议章节归属。'}
                   </p>
                 </>
@@ -413,7 +431,6 @@ export default function Materials() {
         </>
       )}
 
-      {/* 上传弹窗 */}
       <Modal
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
@@ -436,21 +453,21 @@ export default function Materials() {
         >
           <CloudUpload className="w-9 h-9 text-primary" />
           <span className="text-sm font-medium">点击选择文件，或将文件拖到此处</span>
-          <span className="text-xs text-muted-foreground">支持 txt / docx / 可提取文字 pdf · 单文件 ≤ 20M · 单次 ≤ 20 个</span>
+          <span className="text-xs text-muted-foreground">支持 txt / docx / md · 单文件 ≤ 20M · 自动提取正文并查重</span>
         </button>
         <input
           ref={fileInput}
           type="file"
           multiple
-          accept=".txt,.docx,.pdf"
+          accept=".txt,.docx,.md,.doc,.pdf"
           className="hidden"
           onChange={(e) => {
-            fakeUpload(Array.from(e.target.files ?? []).map((f) => f.name))
+            handleFiles(Array.from(e.target.files ?? []))
             e.target.value = ''
           }}
         />
         <div className="mt-4 rounded-lg bg-secondary/70 px-4 py-3 text-xs text-muted-foreground leading-relaxed">
-          上传后平台自动提取正文、标题、日期与作者信息，并给出主题、时间与人物标签建议；扫描件将引导走内容识别通道。上传即视为确认素材权属或已取得必要授权。
+          上传后服务端自动提取正文、统计字数并进行相似度查重，同时生成主题标签建议。上传即视为确认素材权属或已取得必要授权。
         </div>
       </Modal>
     </div>

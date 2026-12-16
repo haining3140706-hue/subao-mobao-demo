@@ -1,9 +1,12 @@
 import { useState } from 'react'
-import { BookOpen, FileText, Headphones, ArrowRight, Plus, Clock, CheckCircle2 } from 'lucide-react'
+import {
+  BookOpen, FileText, Headphones, ArrowRight, Plus, Clock,
+  CheckCircle2, User, LogOut, Trash2, Database,
+} from 'lucide-react'
 import Seal from '@/components/Seal'
 import Modal from '@/components/Modal'
 import { StepTrail } from '@/components/StepNav'
-import { chapters, coverCandidates, materials, work } from '@/data/mock'
+import { work } from '@/data/mock'
 import { assetUrl } from '@/lib/asset'
 import { audioMinutesOf } from '@/lib/deliverables'
 import { STEP_META, STEP_ORDER } from '@/data/steps'
@@ -35,17 +38,37 @@ const capabilities = [
 
 export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) => void }) {
   const {
-    workTitle, workTemplate, draft, completion, createWork,
-    uploads, audioState, cover, content, showToast,
+    backendConnected, user, capabilities: caps, worksList, activeWorkId,
+    selectWork, deleteWork, login, register, logout,
+    workTitle, workAuthor, workTemplate, workTheme, draft, completion, createWork,
+    materialPool, recycled, chaptersList, coversList,
+    uploads, audioState, audioDurations, cover, content, showToast,
   } = useDemo()
+
   const [createOpen, setCreateOpen] = useState(false)
   const [name, setName] = useState('')
   const [tpl, setTpl] = useState(templates[0])
 
+  const [authOpen, setAuthOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<'register' | 'login'>('register')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authError, setAuthError] = useState('')
+
   const resumeStep = STEP_ORDER.find((s) => !completion[s]) ?? 'produce'
   const doneCount = STEP_ORDER.filter((s) => completion[s]).length
-  const coverImg = coverCandidates.find((c) => c.id === cover)?.img ?? assetUrl('images/cover-red.jpg')
-  const draftWords = chapters.reduce((sum, c) => sum + countWords(content[c.id] ?? ''), 0)
+  const coverImg = coversList.find((c) => c.id === cover)?.img ?? assetUrl('images/cover-red.jpg')
+  const liveWords = chaptersList.reduce((sum, c) => sum + countWords(content[c.id] ?? ''), 0)
+  const activeMaterialsCount =
+    materialPool.filter((m) => !recycled.includes(m.id)).length + uploads.length
+  const readyAudioCount = chaptersList.filter((c) => audioState[c.id] === 'ready').length
+  const audioMinutes = backendConnected
+    ? audioMinutesOf(audioState, chaptersList, audioDurations)
+    : draft
+      ? audioMinutesOf(audioState, chaptersList)
+      : work.stats.audioMinutes
 
   const create = () => {
     const trimmed = name.trim()
@@ -57,11 +80,32 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
     onOpenStep('materials')
   }
 
+  const submitAuth = async () => {
+    setAuthError('')
+    setAuthBusy(true)
+    try {
+      if (authMode === 'register') {
+        await register(email, password, displayName)
+      } else {
+        await login(email, password)
+      }
+      setAuthOpen(false)
+      setEmail('')
+      setPassword('')
+      setDisplayName('')
+    } catch (err) {
+      setAuthError((err as Error).message || '认证失败')
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const authorBadgeChar = (user?.displayName || workAuthor || '沈').slice(0, 1)
+
   return (
     <div className="min-h-dvh paper-texture flex flex-col">
       <a className="skip-link" href="#main-content">跳至主内容</a>
 
-      {/* 顶部品牌栏：不透明宣纸白底 + 1px 细线 */}
       <header className="border-b bg-card sticky top-0 z-10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
@@ -71,22 +115,64 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
               <div className="text-xs text-muted-foreground truncate">人人都是出版家 · AI 智能编纂与数字作品服务平台</div>
             </div>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
-            <Badge variant="outline" className="text-muted-foreground font-normal hidden sm:inline-flex">
-              演示环境 Demo
-            </Badge>
-            <div
-              className="w-8 h-8 rounded-full bg-primary/10 border border-primary/20 text-primary flex items-center justify-center font-serif-cn text-sm select-none"
-              title={`当前作者：${work.author}`}
-            >
-              沈
-            </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {backendConnected ? (
+              <Badge
+                variant="outline"
+                className="text-emerald-800 border-emerald-200 bg-emerald-50/70 font-normal hidden sm:inline-flex gap-1.5"
+                title={`数据库：${caps?.database} · 大模型：${caps?.llm ? caps.llmModel : '本地样板'} · TTS：${caps?.ttsProvider}`}
+              >
+                <Database className="w-3 h-3" />
+                <span>{caps?.llm ? '全栈在线 · DeepSeek' : '全栈在线 · 持久化已启用'}</span>
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="text-muted-foreground font-normal hidden sm:inline-flex">
+                演示环境 Demo
+              </Badge>
+            )}
+
+            {backendConnected ? (
+              user && !user.isGuest ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground hidden sm:inline">{user.displayName}</span>
+                  <button
+                    type="button"
+                    onClick={() => void logout()}
+                    title="退出登录"
+                    className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md border hover:bg-accent transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">退出</span>
+                  </button>
+                </div>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-xs gap-1.5"
+                  onClick={() => {
+                    setAuthMode('register')
+                    setAuthError('')
+                    setAuthOpen(true)
+                  }}
+                >
+                  <User className="w-3.5 h-3.5" />
+                  <span>绑定账号 / 登录</span>
+                </Button>
+              )
+            ) : (
+              <div
+                className="w-8 h-8 rounded-full bg-primary/10 border border-primary/20 text-primary flex items-center justify-center font-serif-cn text-sm select-none"
+                title={`当前作者：${workAuthor}`}
+              >
+                {authorBadgeChar}
+              </div>
+            )}
           </div>
         </div>
       </header>
 
       <main id="main-content" className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-10 flex-1">
-        {/* 页首标题行 */}
         <div className="m-enter flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
           <div>
             <p className="text-xs font-medium text-primary mb-1.5">编辑工作台</p>
@@ -103,18 +189,21 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
           </Button>
         </div>
 
-        {/* 统一账簿式统计栏（单层边框 + 细线分隔，零嵌套） */}
         <section
           aria-label="工作台数据概览"
           className="m-enter-delay-1 grid grid-cols-2 md:grid-cols-4 rounded-xl border bg-card divide-y md:divide-y-0 md:divide-x mb-8 overflow-hidden"
         >
           {[
-            { label: '进行中作品', value: '1', unit: '部' },
-            { label: '收录稿件', value: draft ? `${uploads.length}` : `${materials.length}`, unit: '篇' },
-            { label: '有声时长', value: draft ? `${audioMinutesOf(audioState)}` : `${work.stats.audioMinutes}`, unit: '分钟' },
+            { label: '进行中作品', value: `${backendConnected ? Math.max(1, worksList.length) : 1}`, unit: '部' },
+            { label: '收录稿件', value: `${backendConnected ? activeMaterialsCount : draft ? uploads.length : materialPool.length}`, unit: '篇' },
+            { label: '有声时长', value: `${audioMinutes}`, unit: '分钟' },
             {
               label: '累计字数',
-              value: draft ? (draftWords > 0 ? (draftWords / 10000).toFixed(2) : '0') : work.stats.words.replace('万字', ''),
+              value: backendConnected || draft
+                ? liveWords > 0
+                  ? (liveWords / 10000).toFixed(2)
+                  : '0'
+                : work.stats.words.replace('万字', ''),
               unit: '万字',
             },
           ].map((s) => (
@@ -130,8 +219,8 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
           ))}
         </section>
 
-        {/* 进行中的作品主卡 */}
-        <section aria-label="当前作品" className="m-enter-delay-2 mb-12">
+        {/* 当前激活作品主卡 */}
+        <section aria-label="当前作品" className="m-enter-delay-2 mb-10">
           <div
             role="button"
             tabIndex={0}
@@ -145,7 +234,6 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
             className="group cursor-pointer m-card-link bg-card border rounded-xl overflow-hidden text-left"
           >
             <div className="flex flex-col sm:flex-row">
-              {/* 书封预览（随选定封面同步，悬停 1.03 帧内缓放） */}
               <div className="w-full h-44 sm:h-auto sm:w-48 shrink-0 relative flex items-center justify-center p-6 overflow-hidden bg-[#26211b]">
                 <img
                   src={coverImg}
@@ -157,17 +245,16 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
                   {workTitle}
                 </div>
                 <div className="absolute bottom-3.5 right-3.5 w-6 h-6 rounded-[3px] bg-primary flex items-center justify-center text-primary-foreground text-[11px] font-serif-cn border border-white/20">
-                  沈
+                  {authorBadgeChar}
                 </div>
               </div>
 
-              {/* 作品档案信息 */}
               <div className="flex-1 p-6 flex flex-col justify-between min-w-0">
                 <div>
                   <div className="flex items-center gap-2.5 mb-2 flex-wrap">
                     <h2 className="font-serif-cn text-xl font-bold tracking-tight">{workTitle}</h2>
                     <Badge variant="secondary" className="font-normal">{workTemplate}</Badge>
-                    {draft ? (
+                    {draft && activeMaterialsCount === 0 ? (
                       <Badge variant="outline" className="text-amber-800 border-amber-300 bg-amber-50/70 font-normal">
                         草稿 · 待导入素材
                       </Badge>
@@ -187,36 +274,34 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
                   </div>
 
                   <p className="text-sm text-muted-foreground leading-relaxed mb-4 max-w-2xl">
-                    {draft ? '新建草稿：导入稿件后由 AI 协同梳理章节，逐步形成图文有声作品。' : work.theme}
+                    {workTheme || '导入稿件后由 AI 协同梳理章节，逐步形成图文有声作品。'}
                   </p>
 
                   <div className="flex items-center gap-x-6 gap-y-2 text-xs text-foreground/80 mb-5 flex-wrap tabular-nums">
                     <span className="inline-flex items-center gap-1.5">
                       <FileText className="w-3.5 h-3.5 text-muted-foreground" />
-                      {draft ? uploads.length : work.stats.articles} 篇稿件
+                      {activeMaterialsCount} 篇稿件
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <BookOpen className="w-3.5 h-3.5 text-muted-foreground" />
-                      {draft ? `${draftWords} 字` : work.stats.words}
+                      {draft || backendConnected ? `${liveWords} 字` : work.stats.words}
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <Headphones className="w-3.5 h-3.5 text-muted-foreground" />
-                      {work.stats.chapters} 章有声
+                      {readyAudioCount}/{chaptersList.length} 章有声
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                       <Clock className="w-3.5 h-3.5" />
-                      最近编辑 今天 10:24
+                      {backendConnected ? '已实时持久化至数据库' : '最近编辑 今天 10:24'}
                     </span>
                   </div>
                 </div>
 
-                {/* 五步流程轨迹 */}
                 <div className="pt-3 border-t border-border/60">
                   <StepTrail step={resumeStep} completion={completion} />
                 </div>
               </div>
 
-              {/* 右侧进入箭头 */}
               <div className="hidden sm:flex items-center pr-6 pl-2">
                 <span className="w-10 h-10 rounded-full border border-border flex items-center justify-center text-muted-foreground group-hover:bg-primary group-hover:text-primary-foreground group-hover:border-primary transition-colors">
                   <ArrowRight className="w-4 h-4 m-arrow" />
@@ -224,7 +309,6 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
               </div>
             </div>
 
-            {/* 底部续接提示栏 */}
             <div className="border-t bg-secondary/45 px-6 py-2.5 flex items-center justify-between gap-4 text-xs text-muted-foreground">
               <div className="flex items-center gap-2 min-w-0">
                 {completion[resumeStep] ? (
@@ -252,7 +336,60 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
           </div>
         </section>
 
-        {/* 能力说明：克制的出版索引栏（非链接内容不做虚假悬停动效） */}
+        {/* 全栈模式多作品切换栏 */}
+        {backendConnected && worksList.length > 1 && (
+          <section aria-label="全部作品列表" className="mb-12">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-serif-cn text-base font-bold">全部作品（{worksList.length}）</h2>
+              <span className="text-xs text-muted-foreground">点击切换当前工作区作品</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {worksList.map((w) => {
+                const isActive = w.id === activeWorkId
+                return (
+                  <div
+                    key={w.id}
+                    onClick={() => void selectWork(w.id)}
+                    className={cn(
+                      'rounded-xl border bg-card p-4 flex items-start gap-3.5 cursor-pointer transition-colors',
+                      isActive ? 'border-primary bg-primary/[0.025]' : 'hover:border-foreground/30'
+                    )}
+                  >
+                    <img
+                      src={w.coverUrl}
+                      alt={w.title}
+                      className="w-12 h-16 rounded object-cover border shrink-0 bg-[#26211b]"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-serif-cn font-bold text-sm truncate">{w.title}</span>
+                        {isActive && <Badge variant="secondary" className="text-[10px] px-1.5 py-0">当前</Badge>}
+                      </div>
+                      <div className="text-xs text-muted-foreground mt-1">{w.template}</div>
+                      <div className="text-xs text-muted-foreground mt-1.5 tabular-nums">
+                        {w.stats.articles} 篇 · {w.stats.wordsNum} 字 · {w.stats.chapters} 章
+                      </div>
+                    </div>
+                    {worksList.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void deleteWork(w.id)
+                        }}
+                        title="删除作品"
+                        className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        )}
+
         <section aria-label="平台核心能力" className="border-t pt-8">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
             {capabilities.map((c) => (
@@ -332,6 +469,74 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
           <div className="rounded-lg bg-secondary/70 px-3.5 py-2.5 text-xs text-muted-foreground leading-relaxed">
             创建后将从「素材整理」起步：流程进度与统计归零，不会沿用上一部作品的稿件与成果。
           </div>
+        </div>
+      </Modal>
+
+      {/* 账号登录 / 绑定弹窗 */}
+      <Modal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        title={authMode === 'register' ? '绑定邮箱账号（保留现有作品）' : '登录已有账号'}
+        width={420}
+        bodyClassName="px-6 py-5"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setAuthOpen(false)}>取消</Button>
+            <Button onClick={() => void submitAuth()} disabled={authBusy || !email.trim() || password.length < 6}>
+              {authBusy ? '处理中…' : authMode === 'register' ? '完成注册' : '立即登录'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="flex gap-2 border-b pb-2">
+            {(['register', 'login'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => { setAuthMode(m); setAuthError('') }}
+                className={cn(
+                  'px-3 py-1 text-xs rounded-md cursor-pointer transition-colors',
+                  authMode === m ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:bg-accent'
+                )}
+              >
+                {m === 'register' ? '注册并绑定当前工作区' : '已有账号登录'}
+              </button>
+            ))}
+          </div>
+          {authMode === 'register' && (
+            <div>
+              <label className="text-xs font-medium block mb-1">作者署名称呼</label>
+              <input
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="例如：沈砚秋"
+                className="w-full h-10 rounded-md border bg-background px-3 text-sm outline-none focus:border-primary"
+              />
+            </div>
+          )}
+          <div>
+            <label className="text-xs font-medium block mb-1">邮箱</label>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@example.com"
+              className="w-full h-10 rounded-md border bg-background px-3 text-sm outline-none focus:border-primary"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-medium block mb-1">密码（至少 6 位）</label>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void submitAuth()}
+              placeholder="请输入密码"
+              className="w-full h-10 rounded-md border bg-background px-3 text-sm outline-none focus:border-primary"
+            />
+          </div>
+          {authError && <p className="text-xs text-destructive">{authError}</p>}
         </div>
       </Modal>
     </div>

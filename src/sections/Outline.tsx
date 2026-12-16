@@ -4,7 +4,7 @@ import {
   PenLine, BookUp, FileStack, Download, Square, PlayCircle,
   ChevronRight, ArrowRight, ArrowUp, ArrowDown, Trash2,
 } from 'lucide-react'
-import { chapters as seedChapters } from '@/data/mock'
+import { api } from '@/lib/api'
 import { useDemo } from '@/store/demo'
 import { composeModeMeta } from '@/data/composeModes'
 import { downloadText } from '@/lib/deliverables'
@@ -22,39 +22,39 @@ const writeModes: { id: WriteMode; name: string; desc: string; icon: typeof PenL
   { id: 'outline', name: '基于大纲写作', desc: '已有大纲与成熟稿件，整理体例后直接成书', icon: FileStack, compose: 'original' },
 ]
 
-const buildOutlineText = (bookTitle: string) => `《${bookTitle}》作品大纲
+const buildFallbackOutlineText = (bookTitle: string) => `《${bookTitle}》作品大纲
 
 前言  巷子不怕老
-——说明稿件时间跨度（1988—2024）与“真实素材优先”的整理原则
+——说明稿件时间跨度与“真实素材优先”的整理原则
 
 第一章  巷陌光阴
-1.1 观前街的清晨：老字号的第一炉蟹壳黄（1992）
-1.2 平江路记事：一条古巷的三十年（1996）
-1.3 山塘夜泊：水巷人家的灯火（1998）
+1.1 观前街的清晨：老字号的第一炉蟹壳黄
+1.2 平江路记事：一条古巷的三十年
+1.3 山塘夜泊：水巷人家的灯火
 本章导读：从晨雾到灯火，古巷是苏州最深的家底。
 
 第二章  手上有活
-2.1 评弹艺人金丽生：弦索声里五十年（2001）
-2.2 缂丝传人王金山：一寸缂丝一寸金（2003）
-2.3 陆巷古村的老茶客（2005）
+2.1 评弹艺人金丽生：弦索声里五十年
+2.2 缂丝传人王金山：一寸缂丝一寸金
+2.3 陆巷古村的老茶客
 本章导读：手艺人的一生，是把一件事做到极致。
 
 第三章  新城生长
-3.1 园区奠基那一天：从水田到新城（1994）
-3.2 金鸡湖畔：一座新城的生长年轮（2009）
-3.3 轨道上的苏州：地铁一号线通车记（2012）
+3.1 园区奠基那一天：从水田到新城
+3.2 金鸡湖畔：一座新城的生长年轮
+3.3 轨道上的苏州：地铁一号线通车记
 本章导读：三篇现场报道连成一部园区微观建设史。
 
 第四章  烟火滋味
-4.1 葑门横街：一街烟火半城鲜（2004）
-4.2 冬至大如年：苏州人的一碗冬酿酒（2010）
-4.3 一碗枫镇大肉面的夏天（2013）
+4.1 葑门横街：一街烟火半城鲜
+4.2 冬至大如年：苏州人的一碗冬酿酒
+4.3 一碗枫镇大肉面的夏天
 本章导读：苏州人的日子，是用味道记住的。
 
 第五章  园冶新声
-5.1 网师园夜花园：月到风来亭上听箫（2015）
-5.2 拙政园的四时：一位园艺师的守望（2018）
-5.3 博物馆西馆开馆记：吴地遗珍的新家（2021）
+5.1 网师园夜花园：月到风来亭上听箫
+5.2 拙政园的四时：一位园艺师的守望
+5.3 博物馆西馆开馆记：吴地遗珍的新家
 本章导读：园林没有老去，只是换了一种方式与人相处。
 
 后记  把日子过成新的样子`
@@ -79,29 +79,88 @@ export default function Outline({
   chapterModes, onModeChange, onEnterCompose,
   wizardStep, onWizardStepChange, confirmed, onConfirm,
 }: Props) {
-  const { workTitle, draft, materialPool, showToast } = useDemo()
+  const {
+    backendConnected, activeWorkId, workTitle, draft,
+    materialPool, chaptersList, saveChapters, showToast,
+  } = useDemo()
+
   const [mode, setMode] = useState<WriteMode>('reference')
   const [theme, setTheme] = useState('将历年报道整理为以城市变迁为线索的新闻文集')
+  const [pastedOutline, setPastedOutline] = useState('')
   const [refDirection, setRefDirection] = useState<'keep' | 'shift'>('keep')
   const [modal, setModal] = useState<'closed' | 'generating' | 'done'>('closed')
   const [streamed, setStreamed] = useState('')
-  const [chapterOrder, setChapterOrder] = useState(() => seedChapters.map((c) => c.id))
+  const [streamProvider, setStreamProvider] = useState('')
+  const [chapterOrder, setChapterOrder] = useState<string[]>(() => chaptersList.map((c) => c.id))
   const [extras, setExtras] = useState<ExtraSection[]>([])
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
-  const outlineText = buildOutlineText(workTitle)
-  const orderedChapters = chapterOrder.map((id) => seedChapters.find((c) => c.id === id)!)
-  const streamPct = Math.min(100, Math.round((streamed.length / outlineText.length) * 100))
+  const normalizedOrder = [
+    ...chapterOrder.filter((id) => chaptersList.some((c) => c.id === id)),
+    ...chaptersList.map((c) => c.id).filter((id) => !chapterOrder.includes(id)),
+  ]
+  const orderedChapters = normalizedOrder
+    .map((id) => chaptersList.find((c) => c.id === id))
+    .filter((c): c is NonNullable<typeof c> => Boolean(c))
+
+  const fallbackOutline = buildFallbackOutlineText(workTitle)
+  const streamPct =
+    modal === 'done'
+      ? 100
+      : Math.min(96, Math.round((streamed.length / Math.max(320, fallbackOutline.length)) * 100))
 
   const generate = () => {
     if (timer.current) clearInterval(timer.current)
+    abortRef.current?.abort()
     setModal('generating')
     setStreamed('')
+    setStreamProvider('')
+
+    if (backendConnected && activeWorkId) {
+      const ctrl = new AbortController()
+      abortRef.current = ctrl
+      const modeName = writeModes.find((m) => m.id === mode)?.name ?? '参考书稿写作'
+      const directionLabel =
+        mode === 'reference'
+          ? refDirection === 'keep'
+            ? '保持原稿主题和方向'
+            : '在原稿基础上转向新主题'
+          : mode === 'theme'
+            ? theme
+            : '基于作者提供的大纲目录'
+
+      void api
+        .streamOutline(
+          activeWorkId,
+          {
+            mode: modeName,
+            direction: directionLabel,
+            prompt: mode === 'outline' ? pastedOutline : theme,
+          },
+          (delta) => setStreamed((prev) => prev + delta),
+          ctrl.signal
+        )
+        .then((res) => {
+          setStreamProvider(res.provider)
+          setModal('done')
+        })
+        .catch((err) => {
+          if ((err as Error).name === 'AbortError') {
+            setModal('done')
+            return
+          }
+          setModal('done')
+          showToast((err as Error).message || '大纲生成遇到异常', 'info')
+        })
+      return
+    }
+
     let i = 0
     timer.current = setInterval(() => {
       i += 14
-      setStreamed(outlineText.slice(0, i))
-      if (i >= outlineText.length) {
+      setStreamed(fallbackOutline.slice(0, i))
+      if (i >= fallbackOutline.length) {
         if (timer.current) clearInterval(timer.current)
         timer.current = null
         setModal('done')
@@ -114,46 +173,72 @@ export default function Outline({
       clearInterval(timer.current)
       timer.current = null
     }
+    abortRef.current?.abort()
     setModal('done')
   }
 
-  useEffect(() => () => { if (timer.current) clearInterval(timer.current) }, [])
+  useEffect(
+    () => () => {
+      if (timer.current) clearInterval(timer.current)
+      abortRef.current?.abort()
+    },
+    []
+  )
 
   const finishGeneration = () => {
     setModal('closed')
     onWizardStepChange(2)
     const def = writeModes.find((m) => m.id === mode)!.compose
-    seedChapters.forEach((c) => onModeChange(c.id, def))
+    chaptersList.forEach((c) => onModeChange(c.id, def))
   }
 
   const downloadOutline = () => {
-    downloadText(`《${workTitle}》作品大纲.txt`, outlineText)
+    downloadText(`《${workTitle}》作品大纲.txt`, streamed || fallbackOutline)
     showToast(`《${workTitle}》作品大纲已下载`)
   }
 
   const moveChapter = (idx: number, dir: -1 | 1) => {
     const nextIdx = idx + dir
-    if (nextIdx < 0 || nextIdx >= chapterOrder.length) return
-    setChapterOrder((prev) => {
-      const copy = [...prev]
-      ;[copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]]
-      return copy
-    })
-    showToast('已调整章节顺序')
+    if (nextIdx < 0 || nextIdx >= normalizedOrder.length) return
+    const copy = [...normalizedOrder]
+    ;[copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]]
+    setChapterOrder(copy)
+    const nextList = copy
+      .map((id) => chaptersList.find((c) => c.id === id)!)
+      .map((c) => ({ id: c.id, no: c.no, title: c.title, intro: c.intro }))
+    void saveChapters(nextList).catch(() => {})
+    showToast('已调整章节顺序并保存')
   }
 
   const addExtraSection = () => {
-    const hasPreface = extras.some((e) => e.no === '前言')
-    const hasPostscript = extras.some((e) => e.no === '后记')
+    const hasPreface =
+      extras.some((e) => e.no === '前言') || orderedChapters.some((c) => c.no === '前言')
+    const hasPostscript =
+      extras.some((e) => e.no === '后记') || orderedChapters.some((c) => c.no === '后记')
     if (!hasPostscript) {
       setExtras((prev) => [...prev, { id: `extra-${Date.now()}`, no: '后记', title: '把日子过成新的样子' }])
-      showToast('已在大纲末尾添加「后记」占位章节，默认方式为「辅助创作」')
+      showToast('已在大纲末尾添加「后记」占位章节，确认目录后自动保存')
     } else if (!hasPreface) {
       setExtras((prev) => [{ id: `extra-${Date.now()}`, no: '前言', title: '巷子不怕老' }, ...prev])
       showToast('已在大纲开头添加「前言」占位章节')
     } else {
       showToast('前言与后记均已添加到目录中', 'info')
     }
+  }
+
+  const handleConfirm = () => {
+    const merged = [
+      ...extras.filter((e) => e.no === '前言').map((e) => ({ no: e.no, title: e.title, intro: '全书总序与整理原则说明' })),
+      ...orderedChapters.map((c) => ({ id: c.id, no: c.no, title: c.title, intro: c.intro })),
+      ...extras.filter((e) => e.no !== '前言').map((e) => ({ no: e.no, title: e.title, intro: '全书后记与致谢' })),
+    ]
+    if (extras.length) {
+      setExtras([])
+      void saveChapters(merged, true).catch(() => {})
+    } else if (backendConnected) {
+      void saveChapters(merged, true).catch(() => {})
+    }
+    onConfirm()
   }
 
   return (
@@ -166,14 +251,13 @@ export default function Outline({
           </p>
         </div>
         {wizardStep === 2 && (
-          <Button className="gap-2 shrink-0" onClick={onConfirm} variant={confirmed ? 'outline' : 'default'}>
+          <Button className="gap-2 shrink-0" onClick={handleConfirm} variant={confirmed ? 'outline' : 'default'}>
             <Check className="w-4 h-4" />
             <span>{confirmed ? '目录已确认 · 继续编纂' : '确认目录并进入编纂'}</span>
           </Button>
         )}
       </div>
 
-      {/* 内部两步指示器 */}
       <div className="flex items-center gap-3 mt-5 mb-6">
         {([[1, '输入要求'], [2, '大纲与目录']] as const).map(([n, label], idx) => (
           <div key={n} className="flex items-center gap-3">
@@ -208,7 +292,6 @@ export default function Outline({
 
       {wizardStep === 1 && (
         <>
-          {/* 三种写作方式 */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5" role="radiogroup" aria-label="选择写作方式">
             {writeModes.map((m) => {
               const selected = mode === m.id
@@ -239,7 +322,6 @@ export default function Outline({
             })}
           </div>
 
-          {/* 对应参数输入区 */}
           <div className="bg-card border rounded-xl p-5">
             {mode === 'theme' && (
               <>
@@ -291,16 +373,14 @@ export default function Outline({
                   </div>
                 </div>
                 <div>
-                  <div className="text-sm font-medium mb-2.5">参考书稿</div>
-                  <button
-                    type="button"
-                    className="w-full rounded-lg border border-dashed border-foreground/25 py-9 flex flex-col items-center gap-1.5 hover:border-primary/60 hover:bg-primary/[0.03] transition-colors cursor-pointer"
-                    onClick={() => showToast('演示环境：已模拟上传《沧浪文集（节选）.pdf》')}
-                  >
-                    <BookUp className="w-6 h-6 text-muted-foreground" />
-                    <span className="text-sm font-medium">点击上传参考书稿</span>
-                    <span className="text-xs text-muted-foreground">支持 pdf / docx，单个文件不超过 100M</span>
-                  </button>
+                  <div className="text-sm font-medium mb-2.5">已关联素材</div>
+                  <div className="rounded-lg border border-dashed border-foreground/25 p-5 text-center space-y-1.5">
+                    <BookUp className="w-6 h-6 text-muted-foreground mx-auto" />
+                    <div className="text-sm font-medium">已自动关联素材库 {materialPool.length} 篇稿件</div>
+                    <div className="text-xs text-muted-foreground">
+                      DeepSeek 将结合素材标题与体裁方向实时流式生成全书目录大纲
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
@@ -310,6 +390,8 @@ export default function Outline({
                 <label htmlFor="outline-paste" className="text-sm font-medium block mb-2">大纲目录</label>
                 <textarea
                   id="outline-paste"
+                  value={pastedOutline}
+                  onChange={(e) => setPastedOutline(e.target.value)}
                   rows={4}
                   placeholder={'粘贴或输入已有大纲，例如：\n第一章 巷陌光阴\n  1.1 观前街的清晨\n  1.2 平江路记事'}
                   className="w-full rounded-md border bg-background px-3.5 py-2.5 text-sm leading-relaxed outline-none focus:border-primary resize-none"
@@ -452,7 +534,6 @@ export default function Outline({
               </button>
             </div>
 
-            {/* 右侧 AI 编排说明 */}
             <div className="lg:col-span-2 space-y-4">
               <div className="rounded-xl border bg-card p-5">
                 <div className="flex items-center gap-2 mb-3">
@@ -460,7 +541,7 @@ export default function Outline({
                   <span className="font-serif-cn font-bold text-sm">AI 编排说明</span>
                 </div>
                 <p className="text-sm text-foreground/85 leading-relaxed">
-                  已将 {materialPool.filter((m) => m.chapterId).length} 篇纳入稿件按主题聚为 {seedChapters.length} 章。各章内部以时间为序，章间形成“老街—手艺人—新城—烟火—园林”的叙事递进，呼应“城市变迁”主线。
+                  已将 {materialPool.filter((m) => m.chapterId).length} 篇已归属稿件组织为 {orderedChapters.length} 章，按时间与主题线索递进排列。
                 </p>
                 <p className="text-xs text-muted-foreground mt-3 pt-3 border-t leading-relaxed">
                   各章编纂方式：
@@ -481,8 +562,8 @@ export default function Outline({
                   <span className="font-serif-cn font-bold text-sm text-amber-950">缺项与建议</span>
                 </div>
                 <ul className="text-sm text-amber-900/90 space-y-2 leading-relaxed list-disc pl-4">
-                  <li>第四章“烟火滋味”仅 3 篇，建议补充 1—2 篇时令食俗稿件</li>
-                  <li>1997 年葑门横街旧稿与 2004 年重写稿重复，已默认保留重写稿</li>
+                  <li>建议核对各章篇目体量是否均衡，可随时调序</li>
+                  <li>重复或修订稿件可在素材整理页归入回收站，保留定稿</li>
                   <li>建议保留“前言 / 后记”，说明稿件跨度与整理原则</li>
                 </ul>
               </div>
@@ -491,11 +572,10 @@ export default function Outline({
         </>
       )}
 
-      {/* 作品大纲流式生成弹窗 */}
       <Modal
         open={modal !== 'closed'}
         onClose={() => { if (modal !== 'generating') setModal('closed') }}
-        title="作品大纲"
+        title={streamProvider === 'deepseek' ? '作品大纲（DeepSeek 实时流式生成）' : '作品大纲'}
         width={740}
         dismissible={modal !== 'generating'}
         bodyClassName="px-6 py-4"
@@ -522,14 +602,14 @@ export default function Outline({
       >
         <div className="flex items-center justify-between gap-3 mb-3">
           <span className="text-xs text-muted-foreground">
-            {modal === 'generating' ? '正在结合素材脉络生成全书大纲…' : '大纲已生成，可下载留档或继续确认目录与篇目归属'}
+            {modal === 'generating' ? '正在结合素材脉络流式生成全书大纲…' : '大纲已生成，可下载留档或继续确认目录与篇目归属'}
           </span>
           <span className="text-xs text-primary font-medium tabular-nums">{streamPct}%</span>
         </div>
         <div className="h-1 rounded-full bg-secondary overflow-hidden mb-4">
           <div className="h-full bg-primary transition-all duration-150" style={{ width: `${streamPct}%` }} />
         </div>
-        <pre className="whitespace-pre-wrap font-serif-cn font-normal text-sm leading-7 text-foreground/90 bg-background/70 border rounded-lg p-4">
+        <pre className="whitespace-pre-wrap font-serif-cn font-normal text-sm leading-7 text-foreground/90 bg-background/70 border rounded-lg p-4 max-h-[380px] overflow-y-auto scrollbar-thin">
           {streamed}
           {modal === 'generating' && (
             <span className="inline-block w-1.5 h-4 bg-primary align-middle animate-pulse ml-0.5" />

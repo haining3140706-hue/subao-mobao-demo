@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { SpellCheck, Loader2, FileDown, CheckCircle2, Send, RefreshCw, Eye } from 'lucide-react'
-import { chapters, work } from '@/data/mock'
 import { useDemo } from '@/store/demo'
 import { buildAnnotatedManuscript } from '@/lib/annotatedDoc'
 import { downloadText } from '@/lib/deliverables'
@@ -13,30 +12,43 @@ const TYPES: ErrataItem['type'][] = ['字词标点', '事实疑点', '体例格�
 export default function Proofread() {
   const {
     workTitle,
+    workAuthor,
+    workAuthorRole,
+    chaptersList,
     content,
     errata,
     proofPhase: phase,
     proofProgress: progress,
+    proofCurrentChapter,
     startProofread,
+    annotatedHtmlDownloadUrl,
     showToast,
   } = useDemo()
 
   const [selectedType, setSelectedType] = useState<ErrataItem['type'] | '全部' | null>(null)
 
   const download = () => {
+    if (annotatedHtmlDownloadUrl) {
+      const a = document.createElement('a')
+      a.href = annotatedHtmlDownloadUrl
+      a.download = `《${workTitle}》审校批注稿.html`
+      a.click()
+      showToast(`《${workTitle}》审校批注稿已下载，浏览器打开可另存 PDF`)
+      return
+    }
     const html = buildAnnotatedManuscript({
       title: workTitle,
-      author: work.author,
-      authorRole: work.authorRole,
+      author: workAuthor,
+      authorRole: workAuthorRole,
       content,
-      chapters: chapters.map((c) => ({ id: c.id, no: c.no, title: c.title })),
+      chapters: chaptersList.map((c) => ({ id: c.id, no: c.no, title: c.title })),
       errata,
     })
     downloadText(`《${workTitle}》审校批注稿.html`, html, 'text/html;charset=utf-8')
     showToast(`《${workTitle}》审校批注稿已下载，浏览器打开可另存 PDF`)
   }
 
-  const scannedChapters = Math.round((progress / 100) * chapters.length)
+  const scannedChapters = Math.round((progress / 100) * chaptersList.length)
   const previewList =
     selectedType === null
       ? []
@@ -53,7 +65,6 @@ export default function Proofread() {
         </p>
       </div>
 
-      {/* 主审校卡片 */}
       <div className="bg-card border rounded-xl px-6 py-6">
         <div className="flex flex-col sm:flex-row sm:items-start gap-4">
           <div
@@ -78,7 +89,7 @@ export default function Proofread() {
               <>
                 <h3 className="font-serif-cn text-lg font-bold mb-1">当前书稿尚未提交审校</h3>
                 <p className="text-sm text-muted-foreground leading-relaxed max-w-2xl">
-                  提交后将对《{workTitle}》全书 {chapters.length} 章进行智能扫描，审校完成后直接下载正文高亮的批注稿，无需逐条勾选处置。
+                  提交后将对《{workTitle}》全书 {chaptersList.length} 章进行智能扫描，审校完成后直接下载正文高亮的批注稿，无需逐条勾选处置。
                 </p>
               </>
             )}
@@ -86,7 +97,11 @@ export default function Proofread() {
             {phase === 'running' && (
               <>
                 <h3 className="font-serif-cn text-lg font-bold mb-1">正在审校中…</h3>
-                <p className="text-sm text-muted-foreground mb-3.5">正在逐章核验字词、体例、事实与导向表达，请稍候</p>
+                <p className="text-sm text-muted-foreground mb-3.5">
+                  {proofCurrentChapter
+                    ? `正在核验：${proofCurrentChapter}`
+                    : '正在逐章核验字词、体例、事实与导向表达，请稍候'}
+                </p>
                 <div className="max-w-md h-2 rounded-full bg-secondary overflow-hidden mb-2">
                   <div
                     className="h-full bg-primary rounded-full transition-all duration-150"
@@ -95,11 +110,11 @@ export default function Proofread() {
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs text-muted-foreground tabular-nums">
-                    {progress}% · 已完成 {scannedChapters} / {chapters.length} 章
+                    {progress}% · 已完成 {scannedChapters} / {chaptersList.length} 章
                   </span>
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
-                  {chapters.map((ch, idx) => {
+                  {chaptersList.map((ch, idx) => {
                     const done = idx < scannedChapters
                     const active = idx === scannedChapters && progress < 100
                     return (
@@ -132,7 +147,7 @@ export default function Proofread() {
                 <div className="flex items-center gap-2.5 flex-wrap mb-1">
                   <h3 className="font-serif-cn text-lg font-bold text-emerald-800">审校完成</h3>
                   <span className="text-xs text-muted-foreground tabular-nums">
-                    全书 {chapters.length} 章 · 共定位 {errata.length} 处批注
+                    全书 {chaptersList.length} 章 · 共定位 {errata.length} 处批注
                   </span>
                 </div>
                 <p className="text-sm text-muted-foreground leading-relaxed max-w-2xl">
@@ -169,7 +184,6 @@ export default function Proofread() {
           )}
         </div>
 
-        {/* 批注分布（点击标签可展开只读批注摘要预览） */}
         {phase === 'done' && (
           <div className="mt-5 pt-4 border-t flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted-foreground mr-1">批注分布</span>
@@ -208,7 +222,6 @@ export default function Proofread() {
         )}
       </div>
 
-      {/* 只读批注摘要预览（点击批注分布或预览按钮后展开） */}
       {phase === 'done' && selectedType && (
         <div className="mt-4 bg-card border rounded-xl overflow-hidden">
           <div className="px-5 py-3 border-b bg-secondary/40 flex items-center justify-between text-xs text-muted-foreground">
