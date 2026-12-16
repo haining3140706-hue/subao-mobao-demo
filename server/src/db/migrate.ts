@@ -121,6 +121,10 @@ CREATE INDEX IF NOT EXISTS idx_chapters_work_id ON chapters(work_id, sort_order)
 CREATE INDEX IF NOT EXISTS idx_versions_chapter_id ON chapter_versions(chapter_id);
 CREATE INDEX IF NOT EXISTS idx_errata_work_id ON errata_items(work_id);
 CREATE INDEX IF NOT EXISTS idx_covers_work_id ON cover_candidates(work_id);
+
+ALTER TABLE works ADD COLUMN IF NOT EXISTS outline_summary TEXT NOT NULL DEFAULT '';
+ALTER TABLE works ADD COLUMN IF NOT EXISTS outline_suggestions_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE chapters ADD COLUMN IF NOT EXISTS planned_sections_json TEXT NOT NULL DEFAULT '[]';
 `
 
 export async function runMigrations(): Promise<void> {

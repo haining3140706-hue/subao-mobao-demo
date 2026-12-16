@@ -20,7 +20,7 @@ import {
   createDeliverablesZipStream,
 } from '../services/exporter.js'
 import { generateChapterIllustration, generateWorkCovers } from '../services/imageGen.js'
-import { generateOutlineStream, proofreadChapterText, runComposeAi } from '../services/llm.js'
+import { generateOutlineStream, parseOutlineToStructure, proofreadChapterText, runComposeAi } from '../services/llm.js'
 import { detectDuplicate, parseMaterialFile } from '../services/parser.js'
 import { saveUploadedBuffer } from '../services/storage.js'
 import { synthesizeChapterAudio } from '../services/tts.js'
@@ -95,6 +95,8 @@ async function hydrateWork(workId: string) {
       selectedCoverId: work.selectedCoverId,
       voicePreset: work.voicePreset,
       pdfConfirmedAt: work.pdfConfirmedAt,
+      outlineSummary: work.outlineSummary || '',
+      outlineSuggestions: parseJsonArray(work.outlineSuggestionsJson),
       updatedAt: work.updatedAt,
     },
     materials: matRows.map((m) => ({
@@ -124,6 +126,7 @@ async function hydrateWork(workId: string) {
       illustration: ch.illustrationLabel,
       illustrationImg: ch.illustrationUrl,
       illustrationIsAi: ch.illustrationIsAi,
+      plannedSections: parseJsonArray(ch.plannedSectionsJson),
       audio: {
         duration: ch.audioDuration || '00:00',
         status: (ch.audioStatus === 'ready' ? 'ready' : 'pending') as 'ready' | 'pending',
@@ -433,14 +436,27 @@ worksRoutes.post('/:workId/outline/stream', async (c) => {
 
   const db = getDb()
   const matRows = await db.select().from(materials).where(eq(materials.workId, owned.id))
-  const outlineMaterials = matRows
-    .filter((m) => !m.recycled)
-    .map((m) => ({
-      title: m.title,
-      date: m.date,
-      words: m.words,
-      tags: [...parseJsonArray(m.tagsJson), ...parseJsonArray(m.customTagsJson)],
-    }))
+  const modeStr = body.mode || '参考书稿写作'
+  const isThemeMode = modeStr.includes('主题')
+  const topicText = `${body.prompt || ''} ${body.direction || ''}`.trim()
+  // 在「输入主题生成」模式下，若当前仍是预置苏州示范作品且新主题与苏州无关，不混入旧苏州示范素材
+  const skipUnrelatedSeed =
+    isThemeMode &&
+    !owned.draft &&
+    owned.title.includes('苏州') &&
+    topicText.length > 0 &&
+    !topicText.includes('苏州')
+
+  const outlineMaterials = skipUnrelatedSeed
+    ? []
+    : matRows
+        .filter((m) => !m.recycled)
+        .map((m) => ({
+          title: m.title,
+          date: m.date,
+          words: m.words,
+          tags: [...parseJsonArray(m.tagsJson), ...parseJsonArray(m.customTagsJson)],
+        }))
 
   return streamSSE(c, async (stream) => {
     const abortCtrl = new AbortController()
@@ -451,7 +467,7 @@ worksRoutes.post('/:workId/outline/stream', async (c) => {
         {
           workTitle: owned.title,
           template: owned.template,
-          mode: body.mode || '参考书稿写作',
+          mode: modeStr,
           direction: body.direction || '时代变迁与人物叙事',
           prompt: body.prompt,
           materials: outlineMaterials,
@@ -472,6 +488,105 @@ worksRoutes.post('/:workId/outline/stream', async (c) => {
       })
     }
   })
+})
+
+worksRoutes.post('/:workId/outline/apply', async (c) => {
+  const user = await getOrCreateSessionUser(c)
+  const owned = await getOwnedWork(c.req.param('workId'), user.id)
+  if (!owned) return c.json({ error: '作品不存在' }, 404)
+
+  const body = (await c.req.json().catch(() => ({}))) as {
+    outlineText?: string
+    mode?: string
+    composeMode?: 'original' | 'assist' | 'create'
+    direction?: string
+    prompt?: string
+  }
+  const outlineText = (body.outlineText || '').trim()
+  if (!outlineText) return c.json({ error: '大纲内容为空' }, 400)
+
+  const parsed = await parseOutlineToStructure(outlineText, owned.title)
+  const db = getDb()
+  const isThemeMode = (body.mode || '').includes('主题')
+  const defaultComposeMode = body.composeMode || (isThemeMode ? 'create' : 'assist')
+  const topicText = (body.prompt || body.direction || '').trim()
+
+  // 更新作品元数据（若为输入主题生成新选题，同步更新书名与主题说明）
+  const workPatch: Record<string, unknown> = {
+    outlineStep: 2,
+    outlineSummary: parsed.editorialSummary,
+    outlineSuggestionsJson: JSON.stringify(parsed.editorialSuggestions),
+    updatedAt: new Date(),
+  }
+  if (isThemeMode && topicText) {
+    workPatch.theme = topicText
+    if (parsed.suggestedTitle && parsed.suggestedTitle !== owned.title) {
+      workPatch.title = parsed.suggestedTitle
+    }
+  }
+  await db.update(works).set(workPatch).where(eq(works.id, owned.id))
+
+  if (parsed.chapters.length > 0) {
+    const oldChapters = await db
+      .select()
+      .from(chapters)
+      .where(eq(chapters.workId, owned.id))
+      .orderBy(asc(chapters.sortOrder))
+    const oldByTitle = new Map(oldChapters.map((ch) => [ch.title, ch]))
+    const fallbackIlls = [
+      './images/ill-canal.jpg',
+      './images/ill-pingtan.jpg',
+      './images/ill-city.jpg',
+      './images/ill-market.jpg',
+      './images/ill-garden.jpg',
+    ]
+
+    // 删除旧章节并写入新解析出的真实章节
+    await db.delete(chapters).where(eq(chapters.workId, owned.id))
+
+    const newChapterIds: Array<{ id: string; title: string; plannedSections: string[] }> = []
+    for (let i = 0; i < parsed.chapters.length; i++) {
+      const ch = parsed.chapters[i]
+      const matchedOld = oldByTitle.get(ch.title)
+      const newId = genId('ch')
+      newChapterIds.push({ id: newId, title: ch.title, plannedSections: ch.plannedSections })
+
+      await db.insert(chapters).values({
+        id: newId,
+        workId: owned.id,
+        sortOrder: i,
+        no: ch.no,
+        title: ch.title,
+        intro: ch.intro,
+        contentHtml: matchedOld ? matchedOld.contentHtml : '',
+        composeMode: defaultComposeMode,
+        words: matchedOld ? matchedOld.words : 0,
+        illustrationLabel: ch.title.slice(0, 6),
+        illustrationUrl: matchedOld?.illustrationUrl || fallbackIlls[i % fallbackIlls.length],
+        illustrationIsAi: matchedOld?.illustrationIsAi ?? false,
+        audioStatus: 'pending',
+        audioUrl: '',
+        audioDuration: '00:00',
+        plannedSectionsJson: JSON.stringify(ch.plannedSections),
+      })
+    }
+
+    // 重新将匹配的素材归属到新章节（无关的旧示范素材解除绑定）
+    const matRows = await db.select().from(materials).where(eq(materials.workId, owned.id))
+    for (const m of matRows) {
+      const cleanMat = m.title.split('：')[0].slice(0, 6)
+      const hit = newChapterIds.find((nc) =>
+        nc.plannedSections.some((sec) => sec.includes(cleanMat) || m.title.includes(sec.slice(0, 6)))
+      )
+      await db
+        .update(materials)
+        .set({ chapterId: hit ? hit.id : null })
+        .where(eq(materials.id, m.id))
+    }
+  }
+
+  const full = await hydrateWork(owned.id)
+  return c.json(full)
 })
 
 worksRoutes.put('/:workId/chapters', async (c) => {

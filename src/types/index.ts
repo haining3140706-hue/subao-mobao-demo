@@ -36,6 +36,7 @@ export interface Chapter {
   illustration?: string
   illustrationImg?: string
   illustrationIsAi?: boolean
+  plannedSections?: string[]
 }
 
 export interface CoverCandidate {

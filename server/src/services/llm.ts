@@ -146,35 +146,39 @@ export async function generateOutlineStream(
     return { text, provider: 'deepseek' }
   }
 
+  const isThemeMode = input.mode.includes('主题')
+  const topicLabel = (input.prompt || input.direction || input.workTitle).trim()
+  const displayTitle = isThemeMode ? topicLabel.slice(0, 18) : input.workTitle
   const sampleTitles = input.materials.map((m) => m.title).slice(0, 6)
   const fallback = [
-    `《${input.workTitle}》全书出版策划大纲\n\n`,
-    `【策划主线】以「${input.direction}」为叙事主轴，按 ${input.template} 出版体例编排，遵循真实素材优先与时间递进原则，兼顾文献价值与大众阅读节奏。\n\n`,
+    `《${displayTitle}》全书出版策划大纲\n\n`,
+    `【策划主线】以「${topicLabel}」为叙事主轴，按 ${input.template} 出版体例编排，遵循真实素材优先与时间递进原则，兼顾文献价值与大众阅读节奏。\n\n`,
     `前言建议：缘起与编选说明\n`,
-    `——说明稿件时间跨度、素材取舍口径与修订体例。\n\n`,
-    `第一章  缘起与现场\n`,
-    `· ${sampleTitles[0] || '最初的记忆与现场（建议补写）'}\n`,
-    `· ${sampleTitles[1] || '时代背景与出发之地（建议补写）'}\n`,
-    `本章导读：从《${input.workTitle}》的起点落笔，交代人物与时代相遇的最初现场，为全书定下平实克制的叙事基调。\n\n`,
+    `——说明全书时间跨度、观察视角与取材原则。\n\n`,
+    `第一章  缘起与旧貌\n`,
+    `· ${sampleTitles[0] || `${displayTitle}：最初的记忆与现场`}\n`,
+    `· ${sampleTitles[1] || '老城肌理与历史起点'}\n`,
+    `本章导读：从「${topicLabel}」的起点落笔，勾勒时代转折前的空间格局与生活底色。\n\n`,
     `第二章  人物与风骨\n`,
-    `· ${sampleTitles[2] || '亲历者口述与细节特写（建议补写）'}\n`,
-    `· ${sampleTitles[3] || '匠心与坚守的故事（建议补写）'}\n`,
-    `本章导读：聚焦关键亲历者与手艺人的具体行止，以人物原声和日常切片见时代精神。\n\n`,
+    `· ${sampleTitles[2] || '亲历者口述与细节特写'}\n`,
+    `· ${sampleTitles[3] || '坚守与开拓者的故事'}\n`,
+    `本章导读：聚焦关键亲历者的具体行止，以人物原声和日常切片折射时代精神。\n\n`,
     `第三章  变迁与年轮\n`,
-    `· ${sampleTitles[4] || '关键转折年份的记录（建议补写）'}\n`,
-    `· 新旧交替中的观察（建议补写）\n`,
-    `本章导读：沿时间轴梳理重要节点，呈现个人命运与城市/行业变迁之间的呼应。\n\n`,
+    `· ${sampleTitles[4] || '关键转折年份的现场记录'}\n`,
+    `· 新旧交替中的空间生长\n`,
+    `本章导读：沿时间轴梳理城市与产业演进的关键节点，呈现宏观变迁的微观注脚。\n\n`,
     `第四章  烟火与日常\n`,
-    `· ${sampleTitles[5] || '日常切片与地方风味（建议补写）'}\n`,
-    `· 细微处的人情冷暖（建议补写）\n`,
+    `· ${sampleTitles[5] || '市井街巷与地方风物'}\n`,
+    `· 细微处的人情冷暖\n`,
     `本章导读：落脚于市井烟火与生活细部，让全书在宏观纵深之外保有可触可感的温度。\n\n`,
     `第五章  回望与新声\n`,
-    `· 当下回访与时代新篇（建议补写）\n`,
-    `本章导读：以当下视角回望过往，收束全书主旨，为后来读者留下清醒而诚恳的注脚。\n\n`,
-    `后记建议：写给后来者\n`,
+    `· 当下回访与时代新篇\n`,
+    `· 给后来者的城市注脚\n`,
+    `本章导读：以当下视角回望来路，收束全书主旨，留下清醒而诚恳的时代记录。\n\n`,
+    `后记建议：把日子写进时间里\n`,
     `【总编编排建议】\n`,
-    `1. 当前服务器尚未配置 LLM_API_KEY，以上为出版结构样板；在 .env 填入 DeepSeek API Key 后将结合每篇素材的年份、字数与标签生成定制策划案。\n`,
-    `2. 建议核对各章篇目字数是否均衡，并对年代相近的重复稿件做取舍留痕。\n`,
+    `1. 建议按各章拟定篇目补充亲历者口述、老照片与档案年份核验。\n`,
+    `2. 保持各章体量大致均衡，统一公历年份与计量数字体例。\n`,
   ]
 
   let full = ''
@@ -466,5 +470,153 @@ export async function directIllustrationArtPrompt(input: {
   } catch (err) {
     console.warn('[art-director] Illustration prompt refinement skipped:', (err as Error).message)
     return null
+  }
+}
+
+/* ── 5. 将流式生成的出版大纲解析为真实结构化章节 ──────────────── */
+
+export interface ParsedOutlineResult {
+  suggestedTitle: string | null
+  editorialSummary: string
+  editorialSuggestions: string[]
+  chapters: Array<{
+    no: string
+    title: string
+    intro: string
+    plannedSections: string[]
+  }>
+}
+
+export async function parseOutlineToStructure(
+  outlineText: string,
+  fallbackTitle: string
+): Promise<ParsedOutlineResult> {
+  const lines = outlineText
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+
+  let suggestedTitle: string | null = null
+  for (const line of lines.slice(0, 5)) {
+    const m = line.match(/《([^》]{2,32})》/)
+    if (m) {
+      suggestedTitle = m[1].trim()
+      break
+    }
+  }
+
+  let editorialSummary = ''
+  const editorialSuggestions: string[] = []
+  const parsedChapters: ParsedOutlineResult['chapters'] = []
+
+  let current: ParsedOutlineResult['chapters'][number] | null = null
+  let inSuggestions = false
+
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/^[#*\s]+/, '').replace(/\*\*/g, '').trim()
+    if (!line) continue
+
+    if (/^【?策划主线】?[：:]?/.test(line)) {
+      editorialSummary = line.replace(/^【?策划主线】?[：:]?\s*/, '').trim()
+      inSuggestions = false
+      continue
+    }
+
+    if (/^【?总编编排建议】?[：:]?/.test(line) || /^【?编排建议】?[：:]?/.test(line)) {
+      inSuggestions = true
+      current = null
+      const rest = line.replace(/^【?(?:总编)?编排建议】?[：:]?\s*/, '').trim()
+      if (rest) editorialSuggestions.push(rest)
+      continue
+    }
+
+    if (inSuggestions) {
+      const cleaned = line.replace(/^[\d一二三四五]+[.、)）\s]+/, '').replace(/^[·•\-]\s*/, '').trim()
+      if (cleaned && !cleaned.startsWith('（提示')) {
+        editorialSuggestions.push(cleaned)
+      }
+      continue
+    }
+
+    const chMatch = line.match(/^(第[一二三四五六七八九十\d]+章)[\s·:：—-]+(.+)$/)
+    if (chMatch) {
+      if (current) parsedChapters.push(current)
+      current = {
+        no: chMatch[1].trim(),
+        title: chMatch[2].replace(/[：:]+$/, '').trim(),
+        intro: '',
+        plannedSections: [],
+      }
+      continue
+    }
+
+    if (/^(?:后记|尾声)/.test(line)) {
+      if (current) {
+        parsedChapters.push(current)
+        current = null
+      }
+      continue
+    }
+
+    if (current) {
+      if (/^(?:本章)?导读[：:]/.test(line)) {
+        current.intro = line.replace(/^(?:本章)?导读[：:]\s*/, '').trim()
+      } else if (/^(?:[·•\-]|\d+\.\d+\s+)/.test(line)) {
+        const sec = line.replace(/^(?:[·•\-]\s*|\d+\.\d+\s+)/, '').trim()
+        if (sec) current.plannedSections.push(sec)
+      }
+    }
+  }
+  if (current) parsedChapters.push(current)
+
+  if (parsedChapters.length >= 2) {
+    return {
+      suggestedTitle,
+      editorialSummary:
+        editorialSummary || `已围绕《${suggestedTitle || fallbackTitle}》完成 ${parsedChapters.length} 章出版结构编排。`,
+      editorialSuggestions: editorialSuggestions.slice(0, 4),
+      chapters: parsedChapters.slice(0, 8),
+    }
+  }
+
+  // 若正则未能稳定提取（例如作者粘贴了非标准大纲），使用 DeepSeek 结构化提取兜底
+  if (config.llm.apiKey) {
+    try {
+      const raw = await callLlmComplete(
+        [
+          {
+            role: 'system',
+            content:
+              '从提供的中文图书大纲中提取结构化 JSON：{"suggestedTitle":"书名","editorialSummary":"2句策划主线","editorialSuggestions":["建议1","建议2"],"chapters":[{"no":"第一章","title":"章名","intro":"导读","plannedSections":["篇目1","篇目2"]}]}。仅输出合法 JSON。',
+          },
+          { role: 'user', content: outlineText.slice(0, 4000) },
+        ],
+        { temperature: 0.1, maxTokens: 1600, jsonMode: true }
+      )
+      const m = raw.match(/\{[\s\S]*\}/)
+      const data = JSON.parse(m ? m[0] : raw) as Partial<ParsedOutlineResult>
+      if (Array.isArray(data.chapters) && data.chapters.length) {
+        return {
+          suggestedTitle: data.suggestedTitle || suggestedTitle,
+          editorialSummary: data.editorialSummary || editorialSummary,
+          editorialSuggestions: Array.isArray(data.editorialSuggestions) ? data.editorialSuggestions.slice(0, 4) : [],
+          chapters: data.chapters.slice(0, 8).map((c, idx) => ({
+            no: c.no || `第${idx + 1}章`,
+            title: c.title || `章节 ${idx + 1}`,
+            intro: c.intro || '',
+            plannedSections: Array.isArray(c.plannedSections) ? c.plannedSections : [],
+          })),
+        }
+      }
+    } catch {
+      // ignore fallback parse error
+    }
+  }
+
+  return {
+    suggestedTitle,
+    editorialSummary,
+    editorialSuggestions,
+    chapters: parsedChapters,
   }
 }

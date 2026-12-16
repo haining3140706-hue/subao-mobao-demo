@@ -140,6 +140,15 @@ interface DemoStore {
   setOutlineStep: (s: 1 | 2) => void
   outlineConfirmed: boolean
   confirmOutline: () => void
+  outlineSummary: string
+  outlineSuggestions: string[]
+  applyOutline: (payload: {
+    outlineText: string
+    mode: string
+    composeMode: ComposeMode
+    direction: string
+    prompt?: string
+  }) => Promise<void>
   saveChapters: (nextChapters: Array<{ id?: string; no: string; title: string; intro?: string }>, confirm?: boolean) => Promise<void>
 
   /* 素材 */
@@ -224,6 +233,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   const [composeChapter, setComposeChapter] = useState('c1')
   const [outlineStep, setOutlineStepState] = useState<1 | 2>(1)
   const [outlineConfirmed, setOutlineConfirmed] = useState(false)
+  const [outlineSummary, setOutlineSummary] = useState('')
+  const [outlineSuggestions, setOutlineSuggestions] = useState<string[]>([])
 
   const [recycled, setRecycled] = useState<string[]>(['m10'])
   const [uploads, setUploads] = useState<UploadItem[]>([])
@@ -365,6 +376,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       setHasSharePin(w.hasSharePin)
       setOutlineStepState(w.outlineStep)
       setOutlineConfirmed(w.outlineConfirmed)
+      setOutlineSummary(w.outlineSummary || '')
+      setOutlineSuggestions(w.outlineSuggestions || [])
       setCoverState(w.selectedCoverId)
       setVoicePresetState(w.voicePreset || 'warm-male')
       setPdfConfirmedAt(w.pdfConfirmedAt)
@@ -595,6 +608,26 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       void api.patchWork(activeWorkIdRef.current, { outlineConfirmed: true }).catch(() => {})
     }
   }, [])
+
+  const applyOutline = useCallback(
+    async (payload: {
+      outlineText: string
+      mode: string
+      composeMode: ComposeMode
+      direction: string
+      prompt?: string
+    }) => {
+      if (backendConnectedRef.current && activeWorkIdRef.current) {
+        const hydrated = await api.applyOutline(activeWorkIdRef.current, payload)
+        applyHydratedWork(hydrated)
+        await refreshWorks()
+        showToast(`已将大纲写入真实目录（共 ${hydrated.chapters.length} 章）`)
+        return
+      }
+      setOutlineStepState(2)
+    },
+    [applyHydratedWork, refreshWorks, showToast]
+  )
 
   const saveChapters = useCallback(
     async (
@@ -1057,6 +1090,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       setOutlineStep,
       outlineConfirmed,
       confirmOutline,
+      outlineSummary,
+      outlineSuggestions,
+      applyOutline,
       saveChapters,
 
       recycled,
@@ -1107,7 +1143,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       materialPool, chaptersList, coversList, createWork,
       toast, showToast, dismissToast, completion, goNextHint,
       chapterModes, setChapterMode, composeChapter, outlineStep, setOutlineStep,
-      outlineConfirmed, confirmOutline, saveChapters,
+      outlineConfirmed, confirmOutline, outlineSummary, outlineSuggestions, applyOutline, saveChapters,
       recycled, recycle, restore, uploads, addUploads, uploadFiles, customTags, addCustomTag,
       content, setContent, versions, saveVersion, restoreVersion, runAiCompose,
       errata, proofPhase, proofProgress, proofCurrentChapter, startProofread,

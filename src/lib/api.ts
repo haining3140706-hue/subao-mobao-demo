@@ -49,6 +49,8 @@ export interface HydratedWorkPayload {
     selectedCoverId: string
     voicePreset: string
     pdfConfirmedAt: string | null
+    outlineSummary?: string
+    outlineSuggestions?: string[]
     updatedAt: string
   }
   materials: Material[]
@@ -160,6 +162,21 @@ export const api = {
     }
     return { provider }
   },
+
+  applyOutline: (
+    workId: string,
+    body: {
+      outlineText: string
+      mode: string
+      composeMode: ComposeMode
+      direction: string
+      prompt?: string
+    }
+  ) =>
+    requestJson<HydratedWorkPayload>(`/api/works/${workId}/outline/apply`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   saveChapters: (
     workId: string,

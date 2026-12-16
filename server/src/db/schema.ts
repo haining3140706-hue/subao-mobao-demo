@@ -27,6 +27,8 @@ export const works = pgTable('works', {
   selectedCoverId: text('selected_cover_id').notNull().default(''),
   voicePreset: text('voice_preset').notNull().default('warm-male'),
   pdfConfirmedAt: text('pdf_confirmed_at'),
+  outlineSummary: text('outline_summary').notNull().default(''),
+  outlineSuggestionsJson: text('outline_suggestions_json').notNull().default('[]'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
@@ -71,6 +73,7 @@ export const chapters = pgTable('chapters', {
   audioStatus: text('audio_status').notNull().default('pending'),
   audioUrl: text('audio_url').notNull().default(''),
   audioDuration: text('audio_duration').notNull().default('00:00'),
+  plannedSectionsJson: text('planned_sections_json').notNull().default('[]'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 

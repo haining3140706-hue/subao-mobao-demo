@@ -81,7 +81,8 @@ export default function Outline({
 }: Props) {
   const {
     backendConnected, activeWorkId, workTitle, draft,
-    materialPool, chaptersList, saveChapters, showToast,
+    materialPool, chaptersList, outlineSummary, outlineSuggestions,
+    applyOutline, saveChapters, showToast,
   } = useDemo()
 
   const [mode, setMode] = useState<WriteMode>('reference')
@@ -89,6 +90,7 @@ export default function Outline({
   const [pastedOutline, setPastedOutline] = useState('')
   const [refDirection, setRefDirection] = useState<'keep' | 'shift'>('keep')
   const [modal, setModal] = useState<'closed' | 'generating' | 'done'>('closed')
+  const [applying, setApplying] = useState(false)
   const [streamed, setStreamed] = useState('')
   const [streamProvider, setStreamProvider] = useState('')
   const [chapterOrder, setChapterOrder] = useState<string[]>(() => chaptersList.map((c) => c.id))
@@ -185,10 +187,40 @@ export default function Outline({
     []
   )
 
-  const finishGeneration = () => {
+  const finishGeneration = async () => {
+    const def = writeModes.find((m) => m.id === mode)!.compose
+    const modeName = writeModes.find((m) => m.id === mode)?.name ?? '参考书稿写作'
+    const directionLabel =
+      mode === 'reference'
+        ? refDirection === 'keep'
+          ? '保持原稿主题和方向'
+          : '在原稿基础上转向新主题'
+        : mode === 'theme'
+          ? theme
+          : '基于作者提供的大纲目录'
+
+    if (backendConnected && activeWorkId && streamed.trim()) {
+      setApplying(true)
+      try {
+        await applyOutline({
+          outlineText: streamed,
+          mode: modeName,
+          composeMode: def,
+          direction: directionLabel,
+          prompt: mode === 'outline' ? pastedOutline : theme,
+        })
+        setModal('closed')
+        onWizardStepChange(2)
+      } catch (err) {
+        showToast((err as Error).message || '应用大纲失败', 'info')
+      } finally {
+        setApplying(false)
+      }
+      return
+    }
+
     setModal('closed')
     onWizardStepChange(2)
-    const def = writeModes.find((m) => m.id === mode)!.compose
     chaptersList.forEach((c) => onModeChange(c.id, def))
   }
 
@@ -482,6 +514,12 @@ export default function Outline({
                       </button>
                     </div>
 
+                    {ch.intro && (
+                      <p className="pl-7 text-xs text-muted-foreground leading-relaxed mb-2">
+                        {ch.intro}
+                      </p>
+                    )}
+
                     {arts.length > 0 ? (
                       <div className="pl-7 space-y-0.5">
                         {arts.map((a, i) => (
@@ -494,6 +532,21 @@ export default function Outline({
                             <span className="text-xs text-muted-foreground ml-auto tabular-nums shrink-0">
                               {a.date.slice(0, 4)}
                             </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : ch.plannedSections && ch.plannedSections.length > 0 ? (
+                      <div className="pl-7 space-y-0.5">
+                        {ch.plannedSections.map((sec, i) => (
+                          <div
+                            key={i}
+                            className="flex items-center gap-2 text-sm text-foreground/85 py-1.5 border-b border-dashed last:border-0"
+                          >
+                            <span className="text-xs text-muted-foreground w-4 tabular-nums">{i + 1}.</span>
+                            <span className="truncate">{sec}</span>
+                            <Badge variant="outline" className="ml-auto text-[10px] font-normal shrink-0">
+                              AI 拟定篇目
+                            </Badge>
                           </div>
                         ))}
                       </div>
@@ -541,7 +594,9 @@ export default function Outline({
                   <span className="font-serif-cn font-bold text-sm">AI 编排说明</span>
                 </div>
                 <p className="text-sm text-foreground/85 leading-relaxed">
-                  已将 {materialPool.filter((m) => m.chapterId).length} 篇已归属稿件组织为 {orderedChapters.length} 章，按时间与主题线索递进排列。
+                  {outlineSummary
+                    ? outlineSummary
+                    : `已将 ${materialPool.filter((m) => m.chapterId).length} 篇已归属稿件组织为 ${orderedChapters.length} 章，按时间与主题线索递进排列。`}
                 </p>
                 <p className="text-xs text-muted-foreground mt-3 pt-3 border-t leading-relaxed">
                   各章编纂方式：
@@ -562,9 +617,16 @@ export default function Outline({
                   <span className="font-serif-cn font-bold text-sm text-amber-950">缺项与建议</span>
                 </div>
                 <ul className="text-sm text-amber-900/90 space-y-2 leading-relaxed list-disc pl-4">
-                  <li>建议核对各章篇目体量是否均衡，可随时调序</li>
-                  <li>重复或修订稿件可在素材整理页归入回收站，保留定稿</li>
-                  <li>建议保留“前言 / 后记”，说明稿件跨度与整理原则</li>
+                  {(outlineSuggestions.length
+                    ? outlineSuggestions
+                    : [
+                        '建议核对各章篇目体量是否均衡，可随时调序',
+                        '重复或修订稿件可在素材整理页归入回收站，保留定稿',
+                        '建议保留“前言 / 后记”，说明稿件跨度与整理原则',
+                      ]
+                  ).map((tip, i) => (
+                    <li key={i}>{tip}</li>
+                  ))}
                 </ul>
               </div>
             </div>
@@ -593,8 +655,9 @@ export default function Outline({
                 <Square className="w-3.5 h-3.5" />生成中，点击停止
               </Button>
             ) : (
-              <Button size="sm" className="gap-1.5" onClick={finishGeneration}>
-                <PlayCircle className="w-3.5 h-3.5" />完成，确认目录与篇目归属
+              <Button size="sm" className="gap-1.5" disabled={applying} onClick={() => void finishGeneration()}>
+                <PlayCircle className="w-3.5 h-3.5" />
+                {applying ? '正在写入目录结构…' : '完成，确认目录与篇目归属'}
               </Button>
             )}
           </>
