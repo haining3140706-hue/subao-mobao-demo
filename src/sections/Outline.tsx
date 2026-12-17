@@ -87,10 +87,13 @@ export default function Outline({
 
   const [mode, setMode] = useState<WriteMode>('reference')
   const [theme, setTheme] = useState('将历年报道整理为以城市变迁为线索的新闻文集')
+  const [shiftTheme, setShiftTheme] = useState('')
   const [pastedOutline, setPastedOutline] = useState('')
   const [refDirection, setRefDirection] = useState<'keep' | 'shift'>('keep')
   const [modal, setModal] = useState<'closed' | 'generating' | 'done'>('closed')
   const [applying, setApplying] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [hasStep2, setHasStep2] = useState(false)
   const [streamed, setStreamed] = useState('')
   const [chapterOrder, setChapterOrder] = useState<string[]>(() => chaptersList.map((c) => c.id))
   const [extras, setExtras] = useState<ExtraSection[]>([])
@@ -130,13 +133,22 @@ export default function Outline({
             ? theme
             : '基于作者提供的大纲目录'
 
+      const promptPayload =
+        mode === 'outline'
+          ? pastedOutline
+          : mode === 'reference'
+            ? refDirection === 'shift'
+              ? shiftTheme
+              : ''
+            : theme
+
       void api
         .streamOutline(
           activeWorkId,
           {
             mode: modeName,
             direction: directionLabel,
-            prompt: mode === 'outline' ? pastedOutline : theme,
+            prompt: promptPayload,
           },
           (delta) => setStreamed((prev) => prev + delta),
           ctrl.signal
@@ -196,6 +208,15 @@ export default function Outline({
           ? theme
           : '基于作者提供的大纲目录'
 
+    const promptPayload =
+      mode === 'outline'
+        ? pastedOutline
+        : mode === 'reference'
+          ? refDirection === 'shift'
+            ? shiftTheme
+            : ''
+          : theme
+
     if (backendConnected && activeWorkId && streamed.trim()) {
       setApplying(true)
       try {
@@ -204,8 +225,9 @@ export default function Outline({
           mode: modeName,
           composeMode: def,
           direction: directionLabel,
-          prompt: mode === 'outline' ? pastedOutline : theme,
+          prompt: promptPayload,
         })
+        setHasStep2(true)
         setModal('closed')
         onWizardStepChange(2)
       } catch (err) {
@@ -216,6 +238,7 @@ export default function Outline({
       return
     }
 
+    setHasStep2(true)
     setModal('closed')
     onWizardStepChange(2)
     chaptersList.forEach((c) => onModeChange(c.id, def))
@@ -245,30 +268,44 @@ export default function Outline({
     const hasPostscript =
       extras.some((e) => e.no === '后记') || orderedChapters.some((c) => c.no === '后记')
     if (!hasPostscript) {
-      setExtras((prev) => [...prev, { id: `extra-${Date.now()}`, no: '后记', title: '把日子过成新的样子' }])
+      setExtras((prev) => [...prev, { id: `extra-${Date.now()}`, no: '后记', title: '写在最后' }])
       showToast('已在大纲末尾添加「后记」占位章节，确认目录后自动保存')
     } else if (!hasPreface) {
-      setExtras((prev) => [{ id: `extra-${Date.now()}`, no: '前言', title: '巷子不怕老' }, ...prev])
+      setExtras((prev) => [{ id: `extra-${Date.now()}`, no: '前言', title: '卷首语' }, ...prev])
       showToast('已在大纲开头添加「前言」占位章节')
     } else {
       showToast('前言与后记均已添加到目录中', 'info')
     }
   }
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
+    if (confirming) return
     const merged = [
       ...extras.filter((e) => e.no === '前言').map((e) => ({ no: e.no, title: e.title, intro: '全书总序与整理原则说明' })),
       ...orderedChapters.map((c) => ({ id: c.id, no: c.no, title: c.title, intro: c.intro })),
       ...extras.filter((e) => e.no !== '前言').map((e) => ({ no: e.no, title: e.title, intro: '全书后记与致谢' })),
     ]
-    if (extras.length) {
-      setExtras([])
-      void saveChapters(merged, true).catch(() => {})
-    } else if (backendConnected) {
-      void saveChapters(merged, true).catch(() => {})
+    if (extras.length || backendConnected) {
+      setConfirming(true)
+      try {
+        setExtras([])
+        await saveChapters(merged, true)
+      } catch (err) {
+        showToast((err as Error).message || '保存目录失败', 'info')
+        return
+      } finally {
+        setConfirming(false)
+      }
     }
     onConfirm()
   }
+
+  const canEnterStep2 =
+    confirmed ||
+    hasStep2 ||
+    wizardStep === 2 ||
+    Boolean(outlineSummary) ||
+    chaptersList.some((c) => c.plannedSections && c.plannedSections.length > 0)
 
   return (
     <div className="m-enter">
@@ -280,9 +317,14 @@ export default function Outline({
           </p>
         </div>
         {wizardStep === 2 && (
-          <Button className="gap-2 shrink-0" onClick={handleConfirm} variant={confirmed ? 'outline' : 'default'}>
+          <Button
+            className="gap-2 shrink-0"
+            disabled={confirming}
+            onClick={() => void handleConfirm()}
+            variant={confirmed ? 'outline' : 'default'}
+          >
             <Check className="w-4 h-4" />
-            <span>{confirmed ? '目录已确认 · 继续编纂' : '确认目录并进入编纂'}</span>
+            <span>{confirming ? '正在保存目录…' : confirmed ? '目录已确认 · 继续编纂' : '确认目录并进入编纂'}</span>
           </Button>
         )}
       </div>
@@ -293,10 +335,10 @@ export default function Outline({
             {idx > 0 && <span className="w-10 h-px bg-border" />}
             <button
               type="button"
-              onClick={() => (n === 1 ? onWizardStepChange(1) : confirmed && onWizardStepChange(2))}
+              onClick={() => (n === 1 ? onWizardStepChange(1) : canEnterStep2 && onWizardStepChange(2))}
               className={cn(
                 'flex items-center gap-2',
-                (n === 1 || confirmed) ? 'cursor-pointer' : 'cursor-default'
+                (n === 1 || canEnterStep2) ? 'cursor-pointer' : 'cursor-default'
               )}
             >
               <span
@@ -400,6 +442,21 @@ export default function Outline({
                       </button>
                     ))}
                   </div>
+                  {refDirection === 'shift' && (
+                    <div className="mt-3">
+                      <label htmlFor="shift-theme" className="text-xs font-medium block mb-1.5 text-foreground/85">
+                        新主题方向说明
+                      </label>
+                      <textarea
+                        id="shift-theme"
+                        value={shiftTheme}
+                        onChange={(e) => setShiftTheme(e.target.value)}
+                        rows={2}
+                        placeholder="请输入希望转向的新主题，例如：从城市变迁转向老城手艺人的代际传承"
+                        className="w-full rounded-md border bg-background px-3 py-2 text-sm leading-relaxed outline-none focus:border-primary resize-none"
+                      />
+                    </div>
+                  )}
                 </div>
                 <div>
                   <div className="text-sm font-medium mb-2.5">已关联素材</div>
@@ -640,10 +697,9 @@ export default function Outline({
         bodyClassName="px-6 py-4"
         footer={
           <>
-            <label className="flex items-center gap-2 text-xs text-muted-foreground mr-auto cursor-pointer">
-              <input type="checkbox" className="accent-[#9e3826]" />
-              <span>开启全网搜索辅助写作</span>
-            </label>
+            <span className="text-xs text-muted-foreground mr-auto">
+              可随时停止或下载留档，确认后自动写入目录树
+            </span>
             <Button variant="outline" size="sm" className="gap-1.5" disabled={modal === 'generating'} onClick={downloadOutline}>
               <Download className="w-3.5 h-3.5" />下载大纲
             </Button>

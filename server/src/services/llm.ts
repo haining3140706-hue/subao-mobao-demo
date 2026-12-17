@@ -209,6 +209,7 @@ export interface ComposeAiInput {
   template: string
   chapterTitle: string
   chapterIntro: string
+  plannedSections?: string[]
   selectedText?: string
   surroundingText?: string
   materialExcerpts?: string[]
@@ -227,6 +228,7 @@ export async function runComposeAi(
         template: input.template,
         chapterTitle: input.chapterTitle,
         chapterIntro: input.chapterIntro,
+        plannedSections: input.plannedSections,
         materialExcerpts: input.materialExcerpts ?? [],
       })
       const content = await callLlmComplete(messages, { temperature: 0.65, maxTokens: 2600 })

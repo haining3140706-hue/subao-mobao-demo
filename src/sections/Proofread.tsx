@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { SpellCheck, Loader2, FileDown, CheckCircle2, Send, RefreshCw, Eye } from 'lucide-react'
-import { useDemo } from '@/store/demo'
+import { SpellCheck, Loader2, FileDown, CheckCircle2, Send, RefreshCw, Eye, AlertTriangle } from 'lucide-react'
+import { countWords, useDemo } from '@/store/demo'
 import { buildAnnotatedManuscript } from '@/lib/annotatedDoc'
 import { downloadText } from '@/lib/deliverables'
 import type { ErrataItem } from '@/types'
@@ -48,6 +48,8 @@ export default function Proofread() {
     showToast(`《${workTitle}》审校批注稿已下载，浏览器打开可另存 PDF`)
   }
 
+  const totalWords = chaptersList.reduce((sum, c) => sum + countWords(content[c.id] ?? ''), 0)
+  const canSubmitProofread = totalWords >= 20
   const scannedChapters = Math.round((progress / 100) * chaptersList.length)
   const previewList =
     selectedType === null
@@ -91,6 +93,12 @@ export default function Proofread() {
                 <p className="text-sm text-muted-foreground leading-relaxed max-w-2xl">
                   提交后将对《{workTitle}》全书 {chaptersList.length} 章进行智能扫描，审校完成后直接下载正文高亮的批注稿，无需逐条勾选处置。
                 </p>
+                {!canSubmitProofread && (
+                  <p className="mt-2.5 text-xs text-amber-800 inline-flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>当前全书正文内容为空（{totalWords} 字），请先在「章节编纂」撰写或生成正文后再提交审校。</span>
+                  </p>
+                )}
               </>
             )}
 
@@ -177,7 +185,12 @@ export default function Proofread() {
           </div>
 
           {phase === 'idle' && (
-            <Button size="lg" className="gap-2 shrink-0 self-start" onClick={startProofread}>
+            <Button
+              size="lg"
+              className="gap-2 shrink-0 self-start"
+              disabled={!canSubmitProofread}
+              onClick={startProofread}
+            >
               <Send className="w-4 h-4" />
               <span>提交审校</span>
             </Button>

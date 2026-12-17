@@ -117,6 +117,10 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  deleteMaterial: (workId: string, matId: string) =>
+    requestJson<{ ok: boolean }>(`/api/works/${workId}/materials/${matId}`, {
+      method: 'DELETE',
+    }),
 
   /* ── Outline & Chapters ── */
   async streamOutline(
@@ -201,11 +205,12 @@ export const api = {
   runComposeAi: (
     workId: string,
     chapterId: string,
-    body: { action: string; selectedText?: string; surroundingText?: string; customPrompt?: string }
+    body: { action: string; selectedText?: string; surroundingText?: string; customPrompt?: string },
+    signal?: AbortSignal
   ) =>
     requestJson<{ text: string; html?: string; provider: string; notice?: string }>(
       `/api/works/${workId}/chapters/${chapterId}/ai`,
-      { method: 'POST', body: JSON.stringify(body) }
+      { method: 'POST', body: JSON.stringify(body), signal }
     ),
 
   saveVersion: (workId: string, chapterId: string, html: string, note?: string) =>

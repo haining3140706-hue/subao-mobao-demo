@@ -17,12 +17,13 @@ type Tab = 'records' | 'recycle'
 
 export default function Materials() {
   const {
-    backendConnected, activeWorkId, draft, recycled, recycle, restore,
+    backendConnected, activeWorkId, draft, recycled, recycle, restore, deleteMaterial,
     uploads, uploadFiles, materialPool, customTags, addCustomTag, showToast,
   } = useDemo()
   const [kw, setKw] = useState('')
   const [tag, setTag] = useState('全部')
   const [selected, setSelected] = useState<string | null>(null)
+  const [expandedPreview, setExpandedPreview] = useState(false)
   const [tab, setTab] = useState<Tab>('records')
   const [uploadOpen, setUploadOpen] = useState(false)
   const [dragOver, setDragOver] = useState(false)
@@ -191,6 +192,17 @@ export default function Materials() {
                   }}
                 >
                   <RotateCcw className="w-3 h-3" />还原
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-xs gap-1 text-destructive border-destructive/30 hover:bg-destructive/5"
+                  onClick={() => {
+                    void deleteMaterial(m.id)
+                    showToast(`《${m.title}》已彻底删除`, 'info')
+                  }}
+                >
+                  <Trash2 className="w-3 h-3" />彻底删除
                 </Button>
               </div>
             </div>
@@ -361,13 +373,27 @@ export default function Materials() {
                   <div className="text-xs text-muted-foreground mb-4 tabular-nums">
                     {currentMaterial.date} · {currentMaterial.words} 字
                   </div>
-                  <div className="text-sm leading-7 text-foreground/85 border-l-2 border-primary/40 pl-3.5 mb-5 font-serif-cn font-normal whitespace-pre-wrap max-h-60 overflow-y-auto scrollbar-thin">
+                  <div className="text-sm leading-7 text-foreground/85 border-l-2 border-primary/40 pl-3.5 mb-2 font-serif-cn font-normal whitespace-pre-wrap max-h-64 overflow-y-auto scrollbar-thin">
                     {currentMaterial.content
-                      ? currentMaterial.content.slice(0, 1200)
+                      ? expandedPreview
+                        ? currentMaterial.content
+                        : currentMaterial.content.slice(0, 1200)
                       : currentMaterial.title.includes('平江路')
                         ? '清晨六点，平江河上的雾还没有散。摇橹的周阿婆已经从钮家巷的河埠头出发，橹声欸乃，惊起两岸人家檐下的一串鸟鸣……'
                         : '（正文预览）已完成全文提取与段落结构识别，作者可在此核对原文，确认无误后纳入作品素材库。'}
                   </div>
+                  {currentMaterial.content && currentMaterial.content.length > 1200 && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedPreview((v) => !v)}
+                      className="text-xs text-primary hover:underline mb-4 cursor-pointer"
+                    >
+                      {expandedPreview
+                        ? '收起正文预览'
+                        : `展开查看全文（共 ${currentMaterial.content.length} 字）`}
+                    </button>
+                  )}
+                  <div className="mb-3" />
                   <div className="border-t pt-4">
                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-2.5">
                       <Tag className="w-3.5 h-3.5" />

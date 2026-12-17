@@ -77,17 +77,20 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
   const [selText, setSelText] = useState('')
   const selRange = useRef<Range | null>(null)
   const slashRange = useRef<Range | null>(null)
-  const [aiState, setAiState] = useState<'menu' | 'running' | 'result'>('menu')
+  const [aiState, setAiState] = useState<'menu' | 'custom' | 'running' | 'result'>('menu')
   const [aiAction, setAiAction] = useState('')
+  const [customPrompt, setCustomPrompt] = useState('')
   const [aiResultText, setAiResultText] = useState('')
   const [slashPos, setSlashPos] = useState<{ x: number; y: number } | null>(null)
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [missingArticle, setMissingArticle] = useState<{ title: string; date: string; words: number } | null>(null)
   const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const draftAbortRef = useRef<AbortController | null>(null)
   const aiTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastSyncedKey = useRef('')
 
   const {
-    backendConnected, workTitle, chaptersList, content, setContent, versions, materialPool,
+    backendConnected, loadingWork, activeWorkId, workTitle, chaptersList, content, setContent, versions, materialPool,
     saveVersion: pushVersion, restoreVersion, runAiCompose, showToast,
   } = useDemo()
 
@@ -109,16 +112,28 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     return () => {
       if (writeTimer.current) clearTimeout(writeTimer.current)
       if (aiTimer.current) clearTimeout(aiTimer.current)
+      draftAbortRef.current?.abort()
     }
   }, [])
 
+  // 切章、切作品或刷新后异步拉取完成时，准确回填编辑器正文（不打断正在输入的光标）
+  const chapterHtml = content[chapterId] ?? ''
   useEffect(() => {
-    if (editorRef.current) {
-      editorRef.current.innerHTML = content[chapterId] ?? '<p>（本章待编纂）</p>'
+    const el = editorRef.current
+    if (!el) return
+    const key = `${activeWorkId ?? 'local'}:${chapterId}`
+    const isFocused = document.activeElement === el
+    const currentText = el.innerText.trim()
+    const needsHydrate =
+      lastSyncedKey.current !== key ||
+      (!isFocused && (currentText === '' || currentText === '（本章待编纂）') && chapterHtml.trim().length > 0)
+
+    if (needsHydrate) {
+      el.innerHTML = chapterHtml || '<p>（本章待编纂）</p>'
+      lastSyncedKey.current = key
       updateCount()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chapterId])
+  }, [activeWorkId, chapterId, chapterHtml, loadingWork, updateCount])
 
   const selectChapter = (id: string) => {
     setWriting('idle')
@@ -181,13 +196,23 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     return () => document.removeEventListener('mousedown', onDown)
   }, [slashPos, styleOpen])
 
-  const runAi = (action: string) => {
+  const runAi = (action: string, promptOverride?: string) => {
+    if (action === '自定义改写' && promptOverride === undefined) {
+      setAiAction('自定义改写')
+      setCustomPrompt('')
+      setAiState('custom')
+      return
+    }
     if (aiTimer.current) clearTimeout(aiTimer.current)
     setAiAction(action)
     setAiState('running')
 
     if (backendConnected) {
-      void runAiCompose(chapterId, { action, selectedText: selText })
+      void runAiCompose(chapterId, {
+        action,
+        selectedText: selText,
+        customPrompt: promptOverride?.trim() || undefined,
+      })
         .then((res) => {
           setAiResultText(res?.text || fallbackAiResults[action] || selText)
           setAiState('result')
@@ -200,7 +225,11 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     }
 
     aiTimer.current = setTimeout(() => {
-      setAiResultText(fallbackAiResults[action] ?? selText)
+      setAiResultText(
+        promptOverride?.trim()
+          ? `${selText}（已按「${promptOverride.trim()}」改写优化）`
+          : (fallbackAiResults[action] ?? selText)
+      )
       setAiState('result')
     }, 950)
   }
@@ -360,17 +389,21 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
 
   const generateChapterDraft = (isRegen = false) => {
     if (writeTimer.current) clearTimeout(writeTimer.current)
+    draftAbortRef.current?.abort()
     setWriting('running')
 
     if (backendConnected) {
-      void runAiCompose(chapterId, { action: 'draft' })
+      const ctrl = new AbortController()
+      draftAbortRef.current = ctrl
+      void runAiCompose(chapterId, { action: 'draft' }, ctrl.signal)
         .then((res) => {
+          if (ctrl.signal.aborted) return
           const el = editorRef.current
           if (el && res) {
             if (isRegen) {
               el.querySelectorAll('[data-ai-draft="1"]').forEach((n) => n.remove())
             }
-            const wrapped = `<div data-ai-draft="1"><span class="ai-mark" title="AI 初稿 · 待作者确认">${res.html || `<p>${escapeHtml(res.text)}</p>`}</span></div>`
+            const wrapped = `<div data-ai-draft="1" class="ai-mark-block" title="AI 初稿 · 待作者确认">${res.html || `<p>${escapeHtml(res.text)}</p>`}</div>`
             if (el.innerText.trim() === '（本章待编纂）' || el.innerText.trim() === '') {
               el.innerHTML = wrapped
             } else {
@@ -386,8 +419,12 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
           )
         })
         .catch((err) => {
+          if ((err as Error).name === 'AbortError') return
           setWriting('idle')
           showToast((err as Error).message || '生成初稿失败', 'info')
+        })
+        .finally(() => {
+          if (draftAbortRef.current === ctrl) draftAbortRef.current = null
         })
       return
     }
@@ -399,9 +436,9 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
           el.querySelectorAll('[data-ai-draft="1"]').forEach((n) => n.remove())
         }
         const ch = activeChapter
-        const draftHtml = `<p data-ai-draft="1"><span class="ai-mark" title="AI 初稿 · 待作者确认">${escapeHtml(
+        const draftHtml = `<div data-ai-draft="1" class="ai-mark-block" title="AI 初稿 · 待作者确认"><p>${escapeHtml(
           `${ch?.no ?? ''}「${ch?.title ?? ''}」初稿（AI 辅助起草）：${ch?.intro ?? ''} 顺着时间线索回望，这些散落在采访本与报纸版面里的细节重新连成一片，既保留了当事人的口吻，也让读者能够沿着街巷的脉络走进那段城市记忆。`
-        )}</span></p>`
+        )}</p></div>`
         if (el.innerText.trim() === '（本章待编纂）') {
           el.innerHTML = `<h2>${escapeHtml(`${ch?.no ?? ''} ${ch?.title ?? ''}`)}</h2>${draftHtml}`
         } else {
@@ -422,10 +459,29 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
     const el = editorRef.current
     if (el) {
       el.querySelectorAll('[data-ai-draft="1"]').forEach((n) => n.remove())
+      if (!el.innerText.trim()) {
+        el.innerHTML = '<p>（本章待编纂）</p>'
+      }
       commit()
     }
     setWriting('idle')
     showToast('已移除本次 AI 生成的初稿段落（已确认正文不受影响）')
+  }
+
+  const confirmChapterDraft = () => {
+    const el = editorRef.current
+    if (el) {
+      // 去除待确认虚线块容器，保留其内部干净排版 HTML
+      el.querySelectorAll('[data-ai-draft="1"]').forEach((box) => {
+        const parent = box.parentNode
+        if (!parent) return
+        while (box.firstChild) parent.insertBefore(box.firstChild, box)
+        parent.removeChild(box)
+      })
+      commit()
+    }
+    setWriting('idle')
+    saveVersion()
   }
 
   const exec = (cmd: string, key?: 'b' | 'i' | 'u') => {
@@ -537,6 +593,20 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
                           className="w-full text-left text-xs text-muted-foreground px-2 py-1 rounded hover:bg-accent hover:text-foreground truncate transition-colors cursor-pointer"
                         >
                           {a.title}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {active && arts.length === 0 && c.plannedSections && c.plannedSections.length > 0 && (
+                    <div className="hidden lg:block ml-6 mt-0.5 space-y-0.5">
+                      {c.plannedSections.map((sec, idx) => (
+                        <button
+                          key={idx}
+                          onClick={() => locateArticle(sec)}
+                          className="w-full text-left text-xs text-muted-foreground px-2 py-1 rounded hover:bg-accent hover:text-foreground truncate transition-colors cursor-pointer"
+                          title={sec}
+                        >
+                          {sec}
                         </button>
                       ))}
                     </div>
@@ -706,6 +776,8 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
                       className="gap-1.5 bg-card"
                       onClick={() => {
                         if (writeTimer.current) clearTimeout(writeTimer.current)
+                        draftAbortRef.current?.abort()
+                        draftAbortRef.current = null
                         setWriting('idle')
                         showToast('已停止生成', 'info')
                       }}
@@ -756,10 +828,7 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
                       variant="outline"
                       size="sm"
                       className="gap-1.5 bg-card"
-                      onClick={() => {
-                        setWriting('idle')
-                        saveVersion()
-                      }}
+                      onClick={confirmChapterDraft}
                     >
                       <Check className="w-3.5 h-3.5" />确认入稿
                     </Button>
@@ -797,6 +866,44 @@ export default function Compose({ chapterId, onChapterChange, mode, onBackToOutl
                   <span>{a}</span>
                 </button>
               ))}
+            </div>
+          )}
+          {aiState === 'custom' && (
+            <div className="w-80 p-3.5 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs text-[#f5efe4]/80">
+                <Sparkles className="w-3 h-3 text-amber-300" />
+                <span>自定义改写要求</span>
+              </div>
+              <input
+                value={customPrompt}
+                onChange={(e) => setCustomPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && customPrompt.trim()) {
+                    runAi('自定义改写', customPrompt)
+                  }
+                  if (e.key === 'Escape') setAiState('menu')
+                }}
+                autoFocus
+                placeholder="例如：改为更克制的特稿口吻、压缩到 30 字内"
+                className="w-full h-9 rounded-md bg-white/10 border border-white/20 px-2.5 text-xs text-[#f5efe4] placeholder:text-[#f5efe4]/45 outline-none focus:border-amber-300"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={!customPrompt.trim()}
+                  onClick={() => runAi('自定义改写', customPrompt)}
+                  className="flex-1 rounded-md bg-primary text-primary-foreground text-xs font-medium py-1.5 hover:bg-[#892f20] disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  开始改写
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiState('menu')}
+                  className="px-3 rounded-md border border-white/20 text-xs hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  返回
+                </button>
+              </div>
             </div>
           )}
           {aiState === 'running' && (

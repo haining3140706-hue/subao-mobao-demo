@@ -120,7 +120,7 @@ interface DemoStore {
   materialPool: Material[]
   chaptersList: Chapter[]
   coversList: CoverCandidate[]
-  createWork: (name: string, template: string) => void
+  createWork: (name: string, template: string) => Promise<boolean>
 
   /* 全局轻提示 */
   toast: ToastMessage | null
@@ -155,6 +155,7 @@ interface DemoStore {
   recycled: string[]
   recycle: (id: string) => void
   restore: (id: string) => void
+  deleteMaterial: (id: string) => Promise<void>
   uploads: UploadItem[]
   addUploads: (names: string[]) => void
   uploadFiles: (files: File[]) => Promise<void>
@@ -169,7 +170,8 @@ interface DemoStore {
   restoreVersion: (chapterId: string, versionId: string) => string | null
   runAiCompose: (
     chapterId: string,
-    payload: { action: string; selectedText?: string; surroundingText?: string; customPrompt?: string }
+    payload: { action: string; selectedText?: string; surroundingText?: string; customPrompt?: string },
+    signal?: AbortSignal
   ) => Promise<{ text: string; html?: string; provider: string; notice?: string } | null>
 
   /* 审校 */
@@ -190,8 +192,8 @@ interface DemoStore {
   audioState: Record<string, 'ready' | 'pending'>
   audioUrls: Record<string, string>
   audioDurations: Record<string, string>
-  regenAudio: (chapterId: string) => void
-  readyAllAudio: () => void
+  regenAudio: (chapterId: string) => Promise<void>
+  readyAllAudio: () => Promise<void>
   pdfConfirmedAt: string | null
   confirmPdf: () => void
   updateSharePin: (pin: string | null) => Promise<void>
@@ -264,6 +266,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   const proofTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const asyncTimers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
   const saveContentTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const pendingContentSaves = useRef<Map<string, { workId: string; chapterId: string; html: string }>>(new Map())
   const activeWorkIdRef = useRef<string | null>(null)
   const backendConnectedRef = useRef(false)
 
@@ -284,6 +287,17 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return id
   }, [])
 
+  const flushPendingSaves = useCallback(() => {
+    saveContentTimers.current.forEach((id) => clearTimeout(id))
+    saveContentTimers.current.clear()
+    const entries = Array.from(pendingContentSaves.current.values())
+    pendingContentSaves.current.clear()
+    if (!backendConnectedRef.current || !entries.length) return
+    for (const item of entries) {
+      void api.saveChapterContent(item.workId, item.chapterId, { contentHtml: item.html }).catch(() => {})
+    }
+  }, [])
+
   const clearAllWorkTimers = useCallback(() => {
     if (proofTimer.current) {
       clearInterval(proofTimer.current)
@@ -291,16 +305,18 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     }
     asyncTimers.current.forEach((id) => clearTimeout(id))
     asyncTimers.current.clear()
-    saveContentTimers.current.forEach((id) => clearTimeout(id))
-    saveContentTimers.current.clear()
-  }, [])
+    flushPendingSaves()
+  }, [flushPendingSaves])
 
   useEffect(() => {
+    const onUnload = () => flushPendingSaves()
+    window.addEventListener('pagehide', onUnload)
     return () => {
+      window.removeEventListener('pagehide', onUnload)
       clearAllWorkTimers()
       if (toastTimer.current) clearTimeout(toastTimer.current)
     }
-  }, [clearAllWorkTimers])
+  }, [clearAllWorkTimers, flushPendingSaves])
 
   /* ── 轻提示 ───────────────────────────────────────────── */
 
@@ -551,21 +567,20 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   /* ── 核心业务动作（在线优先 / 离线回退） ───────────────── */
 
   const createWork = useCallback(
-    (name: string, template: string) => {
+    async (name: string, template: string): Promise<boolean> => {
       if (backendConnectedRef.current) {
-        void (async () => {
-          setLoadingWork(true)
-          try {
-            const hydrated = await api.createWork({ title: name, template })
-            applyHydratedWork(hydrated)
-            await refreshWorks()
-          } catch (err) {
-            showToast((err as Error).message || '创建作品失败', 'info')
-          } finally {
-            setLoadingWork(false)
-          }
-        })()
-        return
+        setLoadingWork(true)
+        try {
+          const hydrated = await api.createWork({ title: name, template })
+          applyHydratedWork(hydrated)
+          await refreshWorks()
+          return true
+        } catch (err) {
+          showToast((err as Error).message || '创建作品失败', 'info')
+          return false
+        } finally {
+          setLoadingWork(false)
+        }
       }
 
       clearAllWorkTimers()
@@ -577,6 +592,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       setCoversList(coverCandidatesSeed)
       setOutlineStepState(1)
       setOutlineConfirmed(false)
+      setOutlineSummary('')
+      setOutlineSuggestions([])
       setComposeChapter('c1')
       setChapterModes(Object.fromEntries(chaptersSeed.map((c) => [c.id, 'assist' as ComposeMode])))
       setRecycled([])
@@ -591,6 +608,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       setAudioState(allPendingAudio(chaptersSeed))
       setAudioUrls({})
       setPdfConfirmedAt(null)
+      return true
     },
     [applyHydratedWork, clearAllWorkTimers, refreshWorks, showToast]
   )
@@ -676,6 +694,22 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     }
   }, [refreshWorks])
 
+  const deleteMaterial = useCallback(
+    async (id: string) => {
+      setRecycled((prev) => prev.filter((x) => x !== id))
+      setMaterialsState((prev) => prev.filter((m) => m.id !== id))
+      if (backendConnectedRef.current && activeWorkIdRef.current) {
+        try {
+          await api.deleteMaterial(activeWorkIdRef.current, id)
+          await refreshWorks()
+        } catch (err) {
+          showToast((err as Error).message || '彻底删除失败', 'info')
+        }
+      }
+    },
+    [refreshWorks, showToast]
+  )
+
   const addUploads = useCallback(
     (names: string[]) => {
       if (!names.length) return
@@ -753,10 +787,12 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     )
     if (backendConnectedRef.current && activeWorkIdRef.current) {
       const wid = activeWorkIdRef.current
+      pendingContentSaves.current.set(chapterId, { workId: wid, chapterId, html })
       const oldTimer = saveContentTimers.current.get(chapterId)
       if (oldTimer) clearTimeout(oldTimer)
       const timer = setTimeout(() => {
         saveContentTimers.current.delete(chapterId)
+        pendingContentSaves.current.delete(chapterId)
         void api.saveChapterContent(wid, chapterId, { contentHtml: html }).catch(() => {})
       }, 650)
       saveContentTimers.current.set(chapterId, timer)
@@ -815,10 +851,11 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   const runAiCompose = useCallback(
     async (
       chapterId: string,
-      payload: { action: string; selectedText?: string; surroundingText?: string; customPrompt?: string }
+      payload: { action: string; selectedText?: string; surroundingText?: string; customPrompt?: string },
+      signal?: AbortSignal
     ) => {
       if (!backendConnectedRef.current || !activeWorkIdRef.current) return null
-      const res = await api.runComposeAi(activeWorkIdRef.current, chapterId, payload)
+      const res = await api.runComposeAi(activeWorkIdRef.current, chapterId, payload, signal)
       if (res.notice) showToast(res.notice, 'info')
       return res
     },
@@ -916,70 +953,70 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const regenAudio = useCallback(
-    (chapterId: string) => {
+    async (chapterId: string): Promise<void> => {
       setAudioState((prev) => ({ ...prev, [chapterId]: 'pending' }))
       if (backendConnectedRef.current && activeWorkIdRef.current) {
         const wid = activeWorkIdRef.current
-        void (async () => {
-          try {
-            const res = await api.generateChapterAudio(wid, chapterId, voicePreset)
-            setAudioState((prev) => ({ ...prev, [chapterId]: 'ready' }))
-            setAudioUrls((prev) => ({ ...prev, [chapterId]: res.audio.url }))
-            setAudioDurations((prev) => ({ ...prev, [chapterId]: res.audio.duration }))
-            setChaptersList((prev) =>
-              prev.map((c) =>
-                c.id === chapterId ? { ...c, audio: res.audio } : c
-              )
-            )
-            showToast(res.notice || `章节有声合成完成（${res.audio.duration}）`, res.notice ? 'info' : 'success')
-            await refreshWorks()
-          } catch (err) {
-            showToast((err as Error).message || '章节音频合成失败', 'info')
-          }
-        })()
+        try {
+          const res = await api.generateChapterAudio(wid, chapterId, voicePreset)
+          setAudioState((prev) => ({ ...prev, [chapterId]: 'ready' }))
+          setAudioUrls((prev) => ({ ...prev, [chapterId]: res.audio.url }))
+          setAudioDurations((prev) => ({ ...prev, [chapterId]: res.audio.duration }))
+          setChaptersList((prev) =>
+            prev.map((c) => (c.id === chapterId ? { ...c, audio: res.audio } : c))
+          )
+          showToast(res.notice || `章节有声合成完成（${res.audio.duration}）`, res.notice ? 'info' : 'success')
+          await refreshWorks()
+        } catch (err) {
+          showToast((err as Error).message || '章节音频合成失败', 'info')
+        }
         return
       }
 
-      scheduleTimeout(() => {
-        setAudioState((prev) => ({ ...prev, [chapterId]: 'ready' }))
-      }, 1800)
+      await new Promise<void>((resolve) => {
+        scheduleTimeout(() => {
+          setAudioState((prev) => ({ ...prev, [chapterId]: 'ready' }))
+          resolve()
+        }, 1800)
+      })
     },
     [refreshWorks, scheduleTimeout, showToast, voicePreset]
   )
 
-  const readyAllAudio = useCallback(() => {
+  const readyAllAudio = useCallback(async (): Promise<void> => {
     setAudioState(allPendingAudio(chaptersList))
     if (backendConnectedRef.current && activeWorkIdRef.current) {
       const wid = activeWorkIdRef.current
-      void (async () => {
-        try {
-          const res = await api.generateAllAudio(wid, voicePreset)
-          const nextState: Record<string, 'ready' | 'pending'> = {}
-          const nextUrls: Record<string, string> = {}
-          const nextDurs: Record<string, string> = {}
-          for (const [cid, info] of Object.entries(res.audioByChapter)) {
-            nextState[cid] = 'ready'
-            nextUrls[cid] = info.url
-            nextDurs[cid] = info.duration
-          }
-          setAudioState((prev) => ({ ...prev, ...nextState }))
-          setAudioUrls((prev) => ({ ...prev, ...nextUrls }))
-          setAudioDurations((prev) => ({ ...prev, ...nextDurs }))
-          setChaptersList((prev) =>
-            prev.map((c) => (res.audioByChapter[c.id] ? { ...c, audio: res.audioByChapter[c.id] } : c))
-          )
-          showToast(res.notice || '全书章节有声读物已全部合成就绪', res.notice ? 'info' : 'success')
-          await refreshWorks()
-        } catch (err) {
-          showToast((err as Error).message || '批量合成有声失败', 'info')
+      try {
+        const res = await api.generateAllAudio(wid, voicePreset)
+        const nextState: Record<string, 'ready' | 'pending'> = {}
+        const nextUrls: Record<string, string> = {}
+        const nextDurs: Record<string, string> = {}
+        for (const [cid, info] of Object.entries(res.audioByChapter)) {
+          nextState[cid] = 'ready'
+          nextUrls[cid] = info.url
+          nextDurs[cid] = info.duration
         }
-      })()
+        setAudioState((prev) => ({ ...prev, ...nextState }))
+        setAudioUrls((prev) => ({ ...prev, ...nextUrls }))
+        setAudioDurations((prev) => ({ ...prev, ...nextDurs }))
+        setChaptersList((prev) =>
+          prev.map((c) => (res.audioByChapter[c.id] ? { ...c, audio: res.audioByChapter[c.id] } : c))
+        )
+        showToast(res.notice || '全书章节有声读物已全部合成就绪', res.notice ? 'info' : 'success')
+        await refreshWorks()
+      } catch (err) {
+        showToast((err as Error).message || '批量合成有声失败', 'info')
+      }
       return
     }
 
-    scheduleTimeout(() => {
-      setAudioState(Object.fromEntries(chaptersList.map((c) => [c.id, 'ready' as const])))
-    }, 1800)
+    await new Promise<void>((resolve) => {
+      scheduleTimeout(() => {
+        setAudioState(Object.fromEntries(chaptersList.map((c) => [c.id, 'ready' as const])))
+        resolve()
+      }, 1800)
+    })
   }, [chaptersList, refreshWorks, scheduleTimeout, showToast, voicePreset])
 
   const confirmPdf = useCallback(() => {
@@ -1019,8 +1056,10 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     const errataDone = proofPhase === 'done'
     const audioReady =
       chaptersList.length > 0 && chaptersList.every((c) => audioState[c.id] === 'ready')
+    const isThemeCreationReady =
+      outlineConfirmed && Object.values(chapterModes).some((m) => m === 'create')
     const own: Record<StepId, boolean> = {
-      materials: activeMaterials > 0,
+      materials: activeMaterials > 0 || isThemeCreationReady,
       outline: outlineConfirmed,
       compose: allChaptersWritten,
       proofread: errataDone,
@@ -1033,7 +1072,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       gated[id] = !blocked
     }
     return gated
-  }, [materialPool, recycled, uploads, chaptersList, content, proofPhase, audioState, cover, outlineConfirmed])
+  }, [materialPool, recycled, uploads, chaptersList, content, proofPhase, audioState, cover, outlineConfirmed, chapterModes])
 
   const goNextHint = useCallback((from: StepId) => {
     const idx = STEP_ORDER.indexOf(from)
@@ -1098,6 +1137,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       recycled,
       recycle,
       restore,
+      deleteMaterial,
       uploads,
       addUploads,
       uploadFiles,
@@ -1144,7 +1184,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       toast, showToast, dismissToast, completion, goNextHint,
       chapterModes, setChapterMode, composeChapter, outlineStep, setOutlineStep,
       outlineConfirmed, confirmOutline, outlineSummary, outlineSuggestions, applyOutline, saveChapters,
-      recycled, recycle, restore, uploads, addUploads, uploadFiles, customTags, addCustomTag,
+      recycled, recycle, restore, deleteMaterial, uploads, addUploads, uploadFiles, customTags, addCustomTag,
       content, setContent, versions, saveVersion, restoreVersion, runAiCompose,
       errata, proofPhase, proofProgress, proofCurrentChapter, startProofread,
       cover, setCover, generatingCovers, regenerateCovers, regenIllustration,

@@ -399,6 +399,19 @@ worksRoutes.patch('/:workId/materials/:matId', async (c) => {
   return c.json({ ok: true })
 })
 
+worksRoutes.delete('/:workId/materials/:matId', async (c) => {
+  const user = await getOrCreateSessionUser(c)
+  const owned = await getOwnedWork(c.req.param('workId'), user.id)
+  if (!owned) return c.json({ error: '作品不存在' }, 404)
+
+  const db = getDb()
+  await db
+    .delete(materials)
+    .where(and(eq(materials.id, c.req.param('matId')), eq(materials.workId, owned.id)))
+  await db.update(works).set({ updatedAt: new Date() }).where(eq(works.id, owned.id))
+  return c.json({ ok: true })
+})
+
 worksRoutes.get('/:workId/materials/:matId/export', async (c) => {
   const user = await getOrCreateSessionUser(c)
   const owned = await getOwnedWork(c.req.param('workId'), user.id)
@@ -511,9 +524,11 @@ worksRoutes.post('/:workId/outline/apply', async (c) => {
   const defaultComposeMode = body.composeMode || (isThemeMode ? 'create' : 'assist')
   const topicText = (body.prompt || body.direction || '').trim()
 
-  // 更新作品元数据（若为输入主题生成新选题，同步更新书名与主题说明）
+  // 更新作品元数据（若为输入主题生成新选题，同步更新书名与主题说明；并重置过期的确认/审校/PDF状态）
   const workPatch: Record<string, unknown> = {
     outlineStep: 2,
+    outlineConfirmed: false,
+    pdfConfirmedAt: null,
     outlineSummary: parsed.editorialSummary,
     outlineSuggestionsJson: JSON.stringify(parsed.editorialSuggestions),
     updatedAt: new Date(),
@@ -527,6 +542,8 @@ worksRoutes.post('/:workId/outline/apply', async (c) => {
   await db.update(works).set(workPatch).where(eq(works.id, owned.id))
 
   if (parsed.chapters.length > 0) {
+    // 章节结构重建时清理已过期的旧审校任务与批注（级联删除 errata_items）
+    await db.delete(proofreadJobs).where(eq(proofreadJobs.workId, owned.id))
     const oldChapters = await db
       .select()
       .from(chapters)
@@ -717,10 +734,16 @@ worksRoutes.post('/:workId/chapters/:chapterId/ai', async (c) => {
   }
 
   const matRows = await db.select().from(materials).where(eq(materials.workId, owned.id))
-  const chapterMats = matRows
-    .filter((m) => !m.recycled && (!m.chapterId || m.chapterId === ch.id))
+  // 严格只取显式归属本章的素材；仅在用户新建草稿且完全无归属映射时才兜底未归类素材，避免串入旧示范素材
+  const assignedToChapter = matRows.filter((m) => !m.recycled && m.chapterId === ch.id)
+  const fallbackDraftMats =
+    assignedToChapter.length === 0 && owned.draft
+      ? matRows.filter((m) => !m.recycled && !m.chapterId)
+      : []
+  const chapterMats = [...assignedToChapter, ...fallbackDraftMats]
     .slice(0, 3)
     .map((m) => `《${m.title}》\n${m.content}`)
+  const plannedSections = parseJsonArray(ch.plannedSectionsJson)
 
   try {
     const result = await runComposeAi({
@@ -729,6 +752,7 @@ worksRoutes.post('/:workId/chapters/:chapterId/ai', async (c) => {
       template: owned.template,
       chapterTitle: `${ch.no} ${ch.title}`,
       chapterIntro: ch.intro,
+      plannedSections,
       selectedText: body.selectedText,
       surroundingText: body.surroundingText,
       materialExcerpts: chapterMats,
@@ -758,15 +782,26 @@ worksRoutes.post('/:workId/chapters/:chapterId/versions', async (c) => {
   const id = genId('ver')
   const now = new Date()
 
+  const htmlContent = body.html || ''
   await db.insert(chapterVersions).values({
     id,
     chapterId,
     workId: owned.id,
     label,
     note: body.note || '手动保存当前版本',
-    contentHtml: body.html || '',
+    contentHtml: htmlContent,
     createdAt: now,
   })
+  // 保存版本快照时同步落库最新正文，避免防抖窗口内刷新丢稿
+  await db
+    .update(chapters)
+    .set({
+      contentHtml: htmlContent,
+      words: countWords(htmlContent),
+      updatedAt: now,
+    })
+    .where(and(eq(chapters.id, chapterId), eq(chapters.workId, owned.id)))
+  await db.update(works).set({ updatedAt: now }).where(eq(works.id, owned.id))
 
   return c.json({
     version: {
@@ -825,6 +860,14 @@ worksRoutes.post('/:workId/proofread', async (c) => {
     .from(chapters)
     .where(eq(chapters.workId, owned.id))
     .orderBy(asc(chapters.sortOrder))
+
+  const totalWrittenWords = chRows.reduce((sum, ch) => sum + countWords(ch.contentHtml), 0)
+  if (totalWrittenWords < 20) {
+    return c.json(
+      { error: '当前全书正文内容过少，请先在「章节编纂」撰写或生成正文后再提交审校' },
+      400
+    )
+  }
 
   const jobId = genId('job')
   await db.insert(proofreadJobs).values({
@@ -1109,6 +1152,14 @@ worksRoutes.post('/:workId/audio/generate-all', async (c) => {
     .where(eq(chapters.workId, owned.id))
     .orderBy(asc(chapters.sortOrder))
 
+  const totalWrittenWords = chRows.reduce((sum, ch) => sum + countWords(ch.contentHtml), 0)
+  if (totalWrittenWords < 20) {
+    return c.json(
+      { error: '当前全书正文内容过少，请先在「章节编纂」撰写或生成正文后再提交审校' },
+      400
+    )
+  }
+
   const updated: Record<string, { status: 'ready'; url: string; duration: string }> = {}
   let notice: string | undefined
 
@@ -1147,6 +1198,14 @@ worksRoutes.get('/:workId/deliverables/book-html', async (c) => {
     .from(chapters)
     .where(eq(chapters.workId, owned.id))
     .orderBy(asc(chapters.sortOrder))
+
+  const totalWrittenWords = chRows.reduce((sum, ch) => sum + countWords(ch.contentHtml), 0)
+  if (totalWrittenWords < 20) {
+    return c.json(
+      { error: '当前全书正文内容过少，请先在「章节编纂」撰写或生成正文后再提交审校' },
+      400
+    )
+  }
 
   const html = buildBookPrintHtml(owned, chRows)
   const filename = encodeURIComponent(`${owned.title}-图文成书排版稿.html`)

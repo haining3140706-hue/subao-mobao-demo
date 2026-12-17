@@ -4,9 +4,8 @@ import {
   Check, X, Loader2, Copy, ExternalLink, CircleDashed,
   Package, Download, Eye, CheckCircle2, Lock,
 } from 'lucide-react'
-import { bookMeta } from '@/data/mock'
 import { assetUrl } from '@/lib/asset'
-import { useDemo } from '@/store/demo'
+import { countWords, useDemo } from '@/store/demo'
 import Modal from '@/components/Modal'
 import { buildAnnotatedManuscript } from '@/lib/annotatedDoc'
 import { buildDeliverables, buildManifest, downloadText, makeCtx } from '@/lib/deliverables'
@@ -60,6 +59,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
 
   const [playing, setPlaying] = useState<string | null>(null)
   const [playTick, setPlayTick] = useState(0)
+  const [playDuration, setPlayDuration] = useState(0)
   const [regenerating, setRegenerating] = useState<string | null>(null)
   const [illBusyId, setIllBusyId] = useState<string | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
@@ -176,24 +176,21 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
   const regen = (id: string) => {
     if (playing === id) setPlaying(null)
     setRegenerating(id)
-    regenAudio(id)
-    if (!backendConnected) {
-      schedule(() => {
-        setRegenerating(null)
-        showToast('章节音频已重新生成，可点击试听检查')
-      }, 1900)
-    }
+    void regenAudio(id).finally(() => {
+      setRegenerating((curr) => (curr === id ? null : curr))
+    })
   }
 
-  // 当后端更新了对应章 audioState 为 ready 时自动清除单章/批量 loading 态
-  useEffect(() => {
-    if (regenerating && audioState[regenerating] === 'ready') {
-      setRegenerating(null)
-    }
-    if (batchBusy && readyCount === chaptersList.length && chaptersList.length > 0) {
-      setBatchBusy(false)
-    }
-  }, [audioState, regenerating, batchBusy, readyCount, chaptersList.length])
+  const totalBookWords = chaptersList.reduce((sum, c) => sum + countWords(content[c.id] ?? ''), 0)
+  const estimatedPdfPages = Math.max(
+    chaptersList.length + 2,
+    Math.round(totalBookWords / 650) + chaptersList.length + 2
+  )
+  const firstChapterPreviewText = (content[chaptersList[0]?.id ?? ''] ?? '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 
   const copyShareLink = () => {
     void navigator.clipboard?.writeText(shareUrl)
@@ -208,8 +205,12 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
     <div className="m-enter">
       <audio
         ref={audioRef}
+        onLoadedMetadata={(e) => setPlayDuration(e.currentTarget.duration || 0)}
         onTimeUpdate={(e) => setPlayTick(Math.floor(e.currentTarget.currentTime))}
-        onEnded={() => setPlaying(null)}
+        onEnded={() => {
+          setPlaying(null)
+          setPlayTick(0)
+        }}
       />
 
       <div className="mb-6">
@@ -357,13 +358,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
               disabled={batchBusy || readyCount === chaptersList.length}
               onClick={() => {
                 setBatchBusy(true)
-                readyAllAudio()
-                if (!backendConnected) {
-                  schedule(() => {
-                    setBatchBusy(false)
-                    showToast(`已按音色「${voiceLabel}」生成全部章节音频，可逐章试听`)
-                  }, 1900)
-                }
+                void readyAllAudio().finally(() => setBatchBusy(false))
               }}
             >
               {batchBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
@@ -400,6 +395,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
                   type="button"
                   onClick={() => {
                     setPlayTick(0)
+                    setPlayDuration(0)
                     setPlaying(isPlaying ? null : ch.id)
                   }}
                   disabled={st !== 'ready'}
@@ -442,7 +438,13 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
                       <div className="flex-1 h-1.5 rounded-full bg-secondary overflow-hidden">
                         <div
                           className="h-full bg-primary rounded-full transition-all duration-300"
-                          style={{ width: `${Math.min(95, 18 + playTick * 2)}%` }}
+                          style={{
+                            width: `${
+                              playDuration > 0
+                                ? Math.min(100, Math.max(6, Math.round((playTick / playDuration) * 100)))
+                                : Math.min(95, 18 + playTick * 2)
+                            }%`,
+                          }}
                         />
                       </div>
                       <span className="text-xs text-primary tabular-nums">
@@ -651,7 +653,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
         <div className="flex items-center justify-between px-5 py-3 border-b border-white/10">
           <span className="text-sm flex items-center gap-2 tabular-nums">
             <FileText className="w-4 h-4" />
-            《{workTitle}》PDF 图文作品 · 共 {bookMeta.pdfPages} 页
+            《{workTitle}》PDF 图文作品 · 约 {estimatedPdfPages} 页
           </span>
           <button
             type="button"
@@ -686,10 +688,16 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
               alt="章节配图"
               className="h-24 w-full object-cover rounded mb-3"
             />
-            {[92, 100, 100, 96, 100, 88, 100, 62].map((w, i) => (
-              <div key={i} className="h-1.5 rounded-full bg-[#e3dac6] mb-2" style={{ width: `${w}%` }} />
-            ))}
-            <div className="text-center text-xs text-[#7c715e] mt-4 tabular-nums">— 12 —</div>
+            {firstChapterPreviewText ? (
+              <p className="text-[11px] leading-[1.8] text-[#3a332a] font-serif-cn font-normal line-clamp-6">
+                {firstChapterPreviewText.slice(0, 180)}
+              </p>
+            ) : (
+              [92, 100, 100, 96, 88, 62].map((w, i) => (
+                <div key={i} className="h-1.5 rounded-full bg-[#e3dac6] mb-2" style={{ width: `${w}%` }} />
+              ))
+            )}
+            <div className="text-center text-xs text-[#7c715e] mt-3 tabular-nums">— 1 —</div>
           </div>
         </div>
       </Modal>

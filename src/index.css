@@ -110,6 +110,14 @@
     padding: 0 2px 1px;
     border-radius: 2px;
   }
+
+  .ai-mark-block {
+    background: hsl(9 62% 37% / 0.045);
+    border-left: 2.5px dashed hsl(9 62% 37% / 0.55);
+    padding: 12px 16px;
+    border-radius: 0 8px 8px 0;
+    margin: 12px 0;
+  }
 }
 
 /* 键盘无障碍跳转链接 */

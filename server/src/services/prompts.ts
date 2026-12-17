@@ -122,16 +122,21 @@ export interface ComposeDraftPromptInput {
   template: string
   chapterTitle: string
   chapterIntro: string
+  plannedSections?: string[]
   materialExcerpts: string[]
 }
 
 export function buildComposeDraftPrompts(input: ComposeDraftPromptInput): ChatMessage[] {
   const hasMaterials = input.materialExcerpts.length > 0
+  const sectionsBlock = input.plannedSections?.length
+    ? `\n【本章拟定小节 / 篇目规划】\n${input.plannedSections.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n请围绕上述拟定小节组织 <h3> 小节标题与正文层次。`
+    : ''
+
   const refs = hasMaterials
     ? input.materialExcerpts
         .map((m, i) => `【原始素材 ${i + 1}】\n${m.slice(0, 1600)}`)
         .join('\n\n')
-    : '（本章暂未关联具体原稿素材。请围绕章题与导读搭好出版级叙事骨架与过渡段，凡涉及具体年份、人名、采访原话或专有细节处，用「【待作者补充：……】」清晰留白，绝不杜撰事实。）'
+    : '（本章暂未关联具体原稿素材。请严格围绕本章标题、导读与拟定小节搭好出版级叙事骨架与过渡段，凡涉及具体年份、人名、采访原话或专有细节处，用「【待作者补充：……】」清晰留白，绝不杜撰事实。）'
 
   const system = `你是中文图书出版首席统稿编辑与非虚构作家，负责将作者零散稿件或章节梗概编纂为符合图书出版水准的正文初稿。
 
@@ -139,13 +144,13 @@ ${EDITORIAL_CONSTITUTION}
 ${profileFor(input.template)}
 
 【初稿编纂要求】
-1. ${hasMaterials ? '忠实于所给原始素材的核心事实、时间与原话，进行结构梳理、语言提纯与过渡衔接，严禁擅自更改年份/数字或替当事人编造引语。' : '紧扣章节导读起草克制、有画面感的出版级初稿骨架，关键亲历细节用【待作者补充：……】提示作者填实。'}
-2. 结构完整：包含 1 个 <h2> 章标题、1 个 <blockquote> 章节导读（60～90字，以“章节导读：”开头）、2 个 <h3> 小节标题以及 4～6 个节奏舒展的 <p> 正文段落，总字数 700～1100 字。
+1. ${hasMaterials ? '忠实于所给原始素材的核心事实、时间与原话，进行结构梳理、语言提纯与过渡衔接，严禁擅自更改年份/数字或替当事人编造引语。' : '紧扣章节导读与拟定小节起草克制、有画面感的出版级初稿骨架，关键亲历细节用【待作者补充：……】提示作者填实。'}
+2. 结构完整：包含 1 个 <h2> 章标题、1 个 <blockquote> 章节导读（60～90字，以“章节导读：”开头）、2～3 个 <h3> 小节标题以及 4～6 个节奏舒展的 <p> 正文段落，总字数 700～1100 字。
 3. 格式纯净：只输出干净的 HTML 片段（仅允许使用 <h2>、<blockquote>、<h3>、<p> 标签），不要输出 markdown 代码块围栏，不要写任何解释说明。`
 
   const user = `书名：《${input.workTitle}》
 当前章节：${input.chapterTitle}
-章节导读思路：${input.chapterIntro || '结合全书主线展开叙述'}
+章节导读思路：${input.chapterIntro || '结合全书主线展开叙述'}${sectionsBlock}
 
 ${refs}
 

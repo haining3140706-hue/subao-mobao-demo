@@ -46,6 +46,7 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
   } = useDemo()
 
   const [createOpen, setCreateOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [tpl, setTpl] = useState(templates[0])
 
@@ -70,14 +71,20 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
       ? audioMinutesOf(audioState, chaptersList)
       : work.stats.audioMinutes
 
-  const create = () => {
+  const create = async () => {
     const trimmed = name.trim()
-    if (!trimmed) return
-    createWork(trimmed, tpl)
-    setCreateOpen(false)
-    setName('')
-    showToast(`已创建新作品《${trimmed}》，请先导入稿件`)
-    onOpenStep('materials')
+    if (!trimmed || creating) return
+    setCreating(true)
+    try {
+      const ok = await createWork(trimmed, tpl)
+      if (!ok) return
+      setCreateOpen(false)
+      setName('')
+      showToast(`已创建新作品《${trimmed}》，请导入稿件或直接进入目录策划`)
+      onOpenStep('materials')
+    } finally {
+      setCreating(false)
+    }
   }
 
   const submitAuth = async () => {
@@ -421,8 +428,10 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
         bodyClassName="px-6 py-5"
         footer={
           <>
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>取消</Button>
-            <Button onClick={create} disabled={!name.trim()}>创建作品</Button>
+            <Button variant="outline" disabled={creating} onClick={() => setCreateOpen(false)}>取消</Button>
+            <Button onClick={() => void create()} disabled={!name.trim() || creating}>
+              {creating ? '创建中…' : '创建作品'}
+            </Button>
           </>
         }
       >
