@@ -57,7 +57,12 @@ function serveFileWithRange(filePath: string, rangeHeader?: string): Response {
       'Content-Type': contentType,
       'Accept-Ranges': 'bytes',
       'Content-Length': String(stat.size),
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+      'Cache-Control':
+        ext === '.html'
+          ? 'no-cache'
+          : filePath.includes(`${path.sep}uploads${path.sep}`)
+            ? 'public, max-age=31536000, immutable'
+            : 'public, max-age=3600',
     },
   })
 }

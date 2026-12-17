@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { config } from '../config.js'
 import { directCoverArtPrompts, directIllustrationArtPrompt } from './llm.js'
 import { saveUploadedBuffer } from './storage.js'
@@ -211,11 +212,29 @@ async function generateViaOpenAiCompatible(prompt: string, size: string): Promis
   throw new Error(lastErr || 'AI 生图失败')
 }
 
-async function callImageProvider(prompt: string, size: string): Promise<{ buffer: Buffer; ext: string }> {
-  if (config.image.provider === 'dashscope') {
-    return generateViaDashScope(prompt, size)
+async function optimizeGeneratedImage(
+  rawBuffer: Buffer,
+  isPortrait: boolean
+): Promise<{ buffer: Buffer; ext: string }> {
+  try {
+    const out = await sharp(rawBuffer)
+      .resize(isPortrait ? 900 : 1120, isPortrait ? 1200 : 840, { fit: 'cover', withoutEnlargement: true })
+      .jpeg({ quality: 84, mozjpeg: true })
+      .toBuffer()
+    return { buffer: out, ext: 'jpg' }
+  } catch (err) {
+    console.warn('[imageGen] sharp compression skipped, saving raw PNG:', (err as Error).message)
+    return { buffer: rawBuffer, ext: 'png' }
   }
-  return generateViaOpenAiCompatible(prompt, size)
+}
+
+async function callImageProvider(prompt: string, size: string): Promise<{ buffer: Buffer; ext: string }> {
+  const isPortrait = size.startsWith('768')
+  const raw =
+    config.image.provider === 'dashscope'
+      ? await generateViaDashScope(prompt, size)
+      : await generateViaOpenAiCompatible(prompt, size)
+  return optimizeGeneratedImage(raw.buffer, isPortrait)
 }
 
 export async function generateWorkCovers(input: {

@@ -188,6 +188,7 @@ interface DemoStore {
   generatingCovers: boolean
   regenerateCovers: () => Promise<void>
   regenIllustration: (chapterId: string) => Promise<void>
+  regenAllIllustrations: () => Promise<void>
   voicePreset: string
   setVoicePreset: (voice: string) => void
   audioState: Record<string, 'ready' | 'pending'>
@@ -952,6 +953,48 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     [showToast]
   )
 
+  const regenAllIllustrations = useCallback(async () => {
+    if (!backendConnectedRef.current || !activeWorkIdRef.current) {
+      showToast('全书章节语义插画已重新生成')
+      return
+    }
+    const wid = activeWorkIdRef.current
+    const targets = chaptersList
+    if (!targets.length) return
+    let okCount = 0
+    const results = await Promise.allSettled(
+      targets.map(async (ch) => {
+        const res = await api.generateIllustration(wid, ch.id)
+        return { ...res, chapterId: ch.id }
+      })
+    )
+    const updates = new Map<string, { illustrationImg: string; illustrationIsAi: boolean }>()
+    for (const r of results) {
+      if (r.status === 'fulfilled') {
+        okCount++
+        updates.set(r.value.chapterId, {
+          illustrationImg: r.value.illustrationImg,
+          illustrationIsAi: r.value.illustrationIsAi,
+        })
+      }
+    }
+    if (updates.size > 0) {
+      setChaptersList((prev) =>
+        prev.map((c) => {
+          const hit = updates.get(c.id)
+          return hit ? { ...c, ...hit } : c
+        })
+      )
+    }
+    if (okCount === targets.length) {
+      showToast(`全书 ${okCount} 章专属 AI 插画已全部生成并保存`)
+    } else if (okCount > 0) {
+      showToast(`已生成 ${okCount}/${targets.length} 章插画，其余章节可单独重试`, 'info')
+    } else {
+      showToast('批量生成插画失败，请稍后重试', 'info')
+    }
+  }, [chaptersList, showToast])
+
   const setVoicePreset = useCallback((voice: string) => {
     setVoicePresetState(voice)
     if (backendConnectedRef.current && activeWorkIdRef.current) {
@@ -1169,6 +1212,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       generatingCovers,
       regenerateCovers,
       regenIllustration,
+      regenAllIllustrations,
       voicePreset,
       setVoicePreset,
       audioState,
@@ -1194,7 +1238,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       recycled, recycle, restore, deleteMaterial, uploads, addUploads, uploadFiles, customTags, addCustomTag,
       content, setContent, versions, saveVersion, restoreVersion, runAiCompose,
       errata, proofPhase, proofProgress, proofCurrentChapter, startProofread,
-      cover, setCover, generatingCovers, regenerateCovers, regenIllustration,
+      cover, setCover, generatingCovers, regenerateCovers, regenIllustration, regenAllIllustrations,
       voicePreset, setVoicePreset, audioState, audioUrls, audioDurations,
       regenAudio, readyAllAudio, pdfConfirmedAt, confirmPdf, updateSharePin,
       bundleDownloadUrl, bookHtmlDownloadUrl, annotatedHtmlDownloadUrl,

@@ -49,7 +49,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
   const {
     backendConnected, workTitle, workAuthor, workAuthorRole,
     chaptersList, coversList, content, cover, setCover,
-    generatingCovers, regenerateCovers, regenIllustration,
+    generatingCovers, regenerateCovers, regenIllustration, regenAllIllustrations,
     voicePreset, setVoicePreset,
     audioState, audioUrls, audioDurations, regenAudio, readyAllAudio,
     pdfConfirmedAt, confirmPdf, errata, draft, materialPool, recycled,
@@ -63,6 +63,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
   const [playDuration, setPlayDuration] = useState(0)
   const [regenerating, setRegenerating] = useState<string | null>(null)
   const [illBusyId, setIllBusyId] = useState<string | null>(null)
+  const [illBatchBusy, setIllBatchBusy] = useState(false)
   const [batchBusy, setBatchBusy] = useState(false)
   const [pdfOpen, setPdfOpen] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
@@ -258,6 +259,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
                     )}
                   >
                     <img
+                      key={c.img}
                       src={c.img}
                       alt={c.name}
                       className="m-zoom-img absolute inset-0 w-full h-full object-cover"
@@ -288,17 +290,33 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
         </section>
 
         <section>
-          <h3 className="font-serif-cn font-bold mb-3 flex items-center gap-2 text-base">
-            <span>章节语义配图</span>
-            <Badge variant="secondary" className="text-xs font-normal">已标识 AI 插画</Badge>
-          </h3>
-          <div className="grid grid-cols-3 sm:grid-cols-5 gap-3">
+          <div className="flex items-center justify-between mb-3 gap-2">
+            <h3 className="font-serif-cn font-bold flex items-center gap-2 text-base">
+              <span>章节语义配图</span>
+              <Badge variant="secondary" className="text-xs font-normal">已标识 AI 插画</Badge>
+            </h3>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1"
+              disabled={illBatchBusy || illBusyId !== null}
+              onClick={() => {
+                setIllBatchBusy(true)
+                void regenAllIllustrations().finally(() => setIllBatchBusy(false))
+              }}
+            >
+              {illBatchBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+              <span>{illBatchBusy ? '批量绘制中…' : '一键生成全部配图'}</span>
+            </Button>
+          </div>
+          <div className={cn('grid grid-cols-3 sm:grid-cols-5 gap-3 transition-opacity', illBatchBusy && 'opacity-60 pointer-events-none')}>
             {chaptersList.map((ch) => {
-              const busy = illBusyId === ch.id
+              const busy = illBusyId === ch.id || illBatchBusy
               return (
                 <div key={ch.id} className="m-zoom text-center group">
                   <div className="aspect-square rounded-lg border overflow-hidden mb-1.5 relative bg-secondary">
                     <img
+                      key={ch.illustrationImg || ch.id}
                       src={ch.illustrationImg || assetUrl('images/ill-canal.jpg')}
                       alt={ch.illustration || ch.title}
                       className="m-zoom-img absolute inset-0 w-full h-full object-cover"

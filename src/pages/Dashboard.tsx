@@ -243,6 +243,7 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
             <div className="flex flex-col sm:flex-row">
               <div className="w-full h-44 sm:h-auto sm:min-h-[224px] sm:w-44 shrink-0 relative overflow-hidden bg-[#26211b]">
                 <img
+                  key={coverImg}
                   src={coverImg}
                   alt={`《${workTitle}》作品封面`}
                   className="m-zoom-img absolute inset-0 w-full h-full object-cover opacity-90"

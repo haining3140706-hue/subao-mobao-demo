@@ -17,7 +17,8 @@
     "hono": "^4.7.7",
     "mammoth": "^1.9.0",
     "msedge-tts": "^1.3.1",
-    "pg": "^8.14.1"
+    "pg": "^8.14.1",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/archiver": "^6.0.3",
