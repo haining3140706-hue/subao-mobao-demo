@@ -175,6 +175,7 @@ export const api = {
       composeMode: ComposeMode
       direction: string
       prompt?: string
+      saveAsNewWork?: boolean
     }
   ) =>
     requestJson<HydratedWorkPayload>(`/api/works/${workId}/outline/apply`, {

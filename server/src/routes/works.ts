@@ -514,6 +514,7 @@ worksRoutes.post('/:workId/outline/apply', async (c) => {
     composeMode?: 'original' | 'assist' | 'create'
     direction?: string
     prompt?: string
+    saveAsNewWork?: boolean
   }
   const outlineText = (body.outlineText || '').trim()
   if (!outlineText) return c.json({ error: '大纲内容为空' }, 400)
@@ -524,7 +525,35 @@ worksRoutes.post('/:workId/outline/apply', async (c) => {
   const defaultComposeMode = body.composeMode || (isThemeMode ? 'create' : 'assist')
   const topicText = (body.prompt || body.direction || '').trim()
 
-  // 更新作品元数据（若为输入主题生成新选题，同步更新书名与主题说明；并重置过期的确认/审校/PDF状态）
+  const oldChapters = await db
+    .select()
+    .from(chapters)
+    .where(eq(chapters.workId, owned.id))
+    .orderBy(asc(chapters.sortOrder))
+  const existingWrittenWords = oldChapters.reduce((sum, ch) => sum + (ch.words || 0), 0)
+
+  // 若在已有成稿的作品内使用「输入主题生成」新选题，默认另存为新作品，避免覆盖原作品
+  const shouldCreateNewWork =
+    body.saveAsNewWork === true ||
+    (body.saveAsNewWork !== false &&
+      isThemeMode &&
+      existingWrittenWords >= 200 &&
+      Boolean(parsed.suggestedTitle) &&
+      parsed.suggestedTitle !== owned.title)
+
+  let targetWorkId = owned.id
+  if (shouldCreateNewWork) {
+    const newTitle = parsed.suggestedTitle || topicText.slice(0, 24) || '未命名新作品'
+    targetWorkId = await createBlankWorkForUser(user.id, {
+      title: newTitle,
+      template: owned.template,
+      author: owned.author,
+      authorRole: owned.authorRole,
+      theme: topicText || owned.theme,
+    })
+  }
+
+  // 更新目标作品元数据（重置过期的确认/审校/PDF状态）
   const workPatch: Record<string, unknown> = {
     outlineStep: 2,
     outlineConfirmed: false,
@@ -535,21 +564,16 @@ worksRoutes.post('/:workId/outline/apply', async (c) => {
   }
   if (isThemeMode && topicText) {
     workPatch.theme = topicText
-    if (parsed.suggestedTitle && parsed.suggestedTitle !== owned.title) {
+    if (!shouldCreateNewWork && parsed.suggestedTitle && parsed.suggestedTitle !== owned.title) {
       workPatch.title = parsed.suggestedTitle
     }
   }
-  await db.update(works).set(workPatch).where(eq(works.id, owned.id))
+  await db.update(works).set(workPatch).where(eq(works.id, targetWorkId))
 
   if (parsed.chapters.length > 0) {
     // 章节结构重建时清理已过期的旧审校任务与批注（级联删除 errata_items）
-    await db.delete(proofreadJobs).where(eq(proofreadJobs.workId, owned.id))
-    const oldChapters = await db
-      .select()
-      .from(chapters)
-      .where(eq(chapters.workId, owned.id))
-      .orderBy(asc(chapters.sortOrder))
-    const oldByTitle = new Map(oldChapters.map((ch) => [ch.title, ch]))
+    await db.delete(proofreadJobs).where(eq(proofreadJobs.workId, targetWorkId))
+    const oldByTitle = shouldCreateNewWork ? new Map() : new Map(oldChapters.map((ch) => [ch.title, ch]))
     const fallbackIlls = [
       './images/ill-canal.jpg',
       './images/ill-pingtan.jpg',
@@ -558,8 +582,8 @@ worksRoutes.post('/:workId/outline/apply', async (c) => {
       './images/ill-garden.jpg',
     ]
 
-    // 删除旧章节并写入新解析出的真实章节
-    await db.delete(chapters).where(eq(chapters.workId, owned.id))
+    // 删除目标作品旧章节并写入新解析出的真实章节
+    await db.delete(chapters).where(eq(chapters.workId, targetWorkId))
 
     const newChapterIds: Array<{ id: string; title: string; plannedSections: string[] }> = []
     for (let i = 0; i < parsed.chapters.length; i++) {
@@ -570,7 +594,7 @@ worksRoutes.post('/:workId/outline/apply', async (c) => {
 
       await db.insert(chapters).values({
         id: newId,
-        workId: owned.id,
+        workId: targetWorkId,
         sortOrder: i,
         no: ch.no,
         title: ch.title,
@@ -588,21 +612,23 @@ worksRoutes.post('/:workId/outline/apply', async (c) => {
       })
     }
 
-    // 重新将匹配的素材归属到新章节（无关的旧示范素材解除绑定）
-    const matRows = await db.select().from(materials).where(eq(materials.workId, owned.id))
-    for (const m of matRows) {
-      const cleanMat = m.title.split('：')[0].slice(0, 6)
-      const hit = newChapterIds.find((nc) =>
-        nc.plannedSections.some((sec) => sec.includes(cleanMat) || m.title.includes(sec.slice(0, 6)))
-      )
-      await db
-        .update(materials)
-        .set({ chapterId: hit ? hit.id : null })
-        .where(eq(materials.id, m.id))
+    // 仅在原位更新时重新归属目标作品的素材（另存为新作品时保持素材纯净）
+    if (!shouldCreateNewWork) {
+      const matRows = await db.select().from(materials).where(eq(materials.workId, targetWorkId))
+      for (const m of matRows) {
+        const cleanMat = m.title.split('：')[0].slice(0, 6)
+        const hit = newChapterIds.find((nc) =>
+          nc.plannedSections.some((sec) => sec.includes(cleanMat) || m.title.includes(sec.slice(0, 6)))
+        )
+        await db
+          .update(materials)
+          .set({ chapterId: hit ? hit.id : null })
+          .where(eq(materials.id, m.id))
+      }
     }
   }
 
-  const full = await hydrateWork(owned.id)
+  const full = await hydrateWork(targetWorkId)
   return c.json(full)
 })
 

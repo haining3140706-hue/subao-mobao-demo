@@ -93,7 +93,10 @@ export default function Outline({
   const [modal, setModal] = useState<'closed' | 'generating' | 'done'>('closed')
   const [applying, setApplying] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [saveAsNewWork, setSaveAsNewWork] = useState(true)
   const [hasStep2, setHasStep2] = useState(false)
+  const hasExistingManuscript = chaptersList.reduce((sum, c) => sum + (c.words || 0), 0) >= 200
+  const showSaveAsNewOption = mode === 'theme' && hasExistingManuscript
   const [streamed, setStreamed] = useState('')
   const [chapterOrder, setChapterOrder] = useState<string[]>(() => chaptersList.map((c) => c.id))
   const [extras, setExtras] = useState<ExtraSection[]>([])
@@ -226,6 +229,7 @@ export default function Outline({
           composeMode: def,
           direction: directionLabel,
           prompt: promptPayload,
+          saveAsNewWork: showSaveAsNewOption ? saveAsNewWork : false,
         })
         setHasStep2(true)
         setModal('closed')
@@ -697,9 +701,21 @@ export default function Outline({
         bodyClassName="px-6 py-4"
         footer={
           <>
-            <span className="text-xs text-muted-foreground mr-auto">
-              可随时停止或下载留档，确认后自动写入目录树
-            </span>
+            {showSaveAsNewOption ? (
+              <label className="text-xs text-foreground/85 mr-auto inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={saveAsNewWork}
+                  onChange={(e) => setSaveAsNewWork(e.target.checked)}
+                  className="accent-primary rounded"
+                />
+                <span>另存为新作品（保留原《{workTitle}》）</span>
+              </label>
+            ) : (
+              <span className="text-xs text-muted-foreground mr-auto">
+                可随时停止或下载留档，确认后自动写入目录树
+              </span>
+            )}
             <Button variant="outline" size="sm" className="gap-1.5" disabled={modal === 'generating'} onClick={downloadOutline}>
               <Download className="w-3.5 h-3.5" />下载大纲
             </Button>

@@ -148,6 +148,7 @@ interface DemoStore {
     composeMode: ComposeMode
     direction: string
     prompt?: string
+    saveAsNewWork?: boolean
   }) => Promise<void>
   saveChapters: (nextChapters: Array<{ id?: string; no: string; title: string; intro?: string }>, confirm?: boolean) => Promise<void>
 
@@ -634,12 +635,18 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       composeMode: ComposeMode
       direction: string
       prompt?: string
+      saveAsNewWork?: boolean
     }) => {
       if (backendConnectedRef.current && activeWorkIdRef.current) {
-        const hydrated = await api.applyOutline(activeWorkIdRef.current, payload)
+        const prevWorkId = activeWorkIdRef.current
+        const hydrated = await api.applyOutline(prevWorkId, payload)
         applyHydratedWork(hydrated)
         await refreshWorks()
-        showToast(`已将大纲写入真实目录（共 ${hydrated.chapters.length} 章）`)
+        if (hydrated.work.id !== prevWorkId) {
+          showToast(`已另存为新作品《${hydrated.work.title}》（共 ${hydrated.chapters.length} 章），原作品已完整保留`)
+        } else {
+          showToast(`已将大纲写入真实目录（共 ${hydrated.chapters.length} 章）`)
+        }
         return
       }
       setOutlineStepState(2)
