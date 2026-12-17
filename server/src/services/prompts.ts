@@ -281,7 +281,7 @@ ${input.chunkText}`
   ]
 }
 
-/* ── 4. 图书装帧艺术总监 Prompt（两段式生图策划） ───────────── */
+/* ── 4. 图书装帧艺术总监 Prompt（两段式中文生图策划 · 适配豆包 Seedream） ── */
 
 export function buildCoverArtDirectorPrompts(input: {
   workTitle: string
@@ -289,23 +289,28 @@ export function buildCoverArtDirectorPrompts(input: {
   theme: string
   chapterSummaries: string[]
 }): ChatMessage[] {
-  const system = `You are an award-winning Chinese literary book jacket art director (like Lü Jingren / Zhu Yingchun editorial design aesthetics).
-Your task is to design 3 DISTINCT, publication-grade cover artwork prompts for an AI image generator based on a Chinese book's metadata.
+  const system = `你是一位屡获“中国最美的书”奖项的资深中文图书装帧艺术总监（兼具吕敬人、朱赢椿的出版审美克制感），专门为中文非虚构与文学出版物策划封面底画分镜，供中文文生图模型（如豆包 Seedream）直接绘制。
 
-Strict rules for every prompt:
-1. NO TEXT, NO LETTERS, NO CHINESE CHARACTERS, NO CALLIGRAPHY, NO WATERMARKS, NO BOOK MOCKUP FRAME — generate pure full-bleed background illustration/artwork only (typography will be typeset separately).
-2. Reserve quiet visual breathing space (clean negative space on the upper-center or right vertical band) so vertical Chinese serif title typography reads crisply over it.
-3. Aesthetic discipline: restrained museum-grade Chinese editorial printmaking, ink-wash, mineral pigment, or archival photography atmosphere. Avoid glossy 3D CGI, neon cyber glow, overcrowded clutter, or cliché stock-photo AI look.
-4. Output STRICT JSON only:
-{"prompts":{"v1":"English prompt for style 水墨巷影 (celadon ink-wash minimalist landscape/space)","v2":"English prompt for style 朱印报章 (warm Xuan paper archival texture with subtle cinnabar accent & symbolic object)","v3":"English prompt for style 夜园灯影 (serene deep indigo dusk/night atmosphere with warm lantern/window glow)"}}`
+请根据书名、体裁、主题与章节梗概，设计 3 套气质迥异、博物馆级出版质感的封面底画方案（竖版 3:4）：
+- v1「写意山河/城景」方向：以本书真实地域与题材为依据，采用青灰淡墨、矿物质颜料或水墨宣纸肌理，勾勒契合本书地貌与建筑特征的远景剪影，气韵沉静留白。
+- v2「档案版画/器物」方向：温润旧棉纸、暗赭褐或石青底色叠加细腻木刻/活字版画肌理，以一抹克制的朱砂红作几何或器物点缀，在画面中下部呈现与本书主题强相关的标志性实物或纪实建筑细节。
+- v3「暮色光影/人文」方向：靛蓝暮色、深暖灰或晨昏侧光氛围，通过一缕暖金灯火、窗棂剪影、河岸桥梁或时代街景折射本书的人文温度，呈现出纸质画册石版画/胶片纪实颗粒感。
 
-  const user = `Book Title: 《${input.workTitle}》
-Genre/Template: ${input.template}
-Book Theme: ${input.theme || 'Chinese non-fiction cultural & personal narrative'}
-Chapters Overview:
-${input.chapterSummaries.slice(0, 6).join('\n') || 'General literary collection'}
+【必须死守的出版装帧硬约束】
+1. 绝对无文字：每条生图提示词中必须明确要求「画面中绝对不出现任何汉字、英文字母、数字、印章字、店招文字、书本立体样机边框、装饰画框或水印」——只生成满幅纯平面装帧底画（书名与作者印章由排版引擎独立叠加）。
+2. 地域与题材精准：严禁套用无关地域的刻板意象！例如写安徽六安裕安区、合肥、北方城市、人物传记或行业纪实时，严禁出现“江南水乡、粉墙黛瓦、乌篷船、苏州园林”等错误元素；必须提炼本书真实对应的地貌、河流、街道、时代建筑与生活器物。
+3. 竖排白字可读性：前端会在封面中上部居中或偏右竖排叠加白色宋体书名，因此每套方案的画面中上部必须保留大面积干净、低对比度、偏中深色调（如青灰、靛青、深赭褐、烟岚灰绿）的柔和留白区域，切忌大面积刺眼纯白过曝或杂乱高频纹理。
+4. 审美克制：拒绝廉价 3D 渲染、塑料光泽、霓虹赛博光效、AI 网红插画风与堆砌元素。
+5. 严格仅输出合法 JSON 对象，字段如下（每条 prompt 使用 70~120 字精炼高密度中文视觉描述）：
+{"names":{"v1":"4字中文方案名","v2":"4字中文方案名","v3":"4字中文方案名"},"descs":{"v1":"8~12字风格短评","v2":"8~12字风格短评","v3":"8~12字风格短评"},"prompts":{"v1":"给豆包生图的完整中文视觉提示词","v2":"给豆包生图的完整中文视觉提示词","v3":"给豆包生图的完整中文视觉提示词"}}`
 
-Return the 3 tailored English image-generation prompts as JSON:`
+  const user = `书名：《${input.workTitle}》
+作品体裁：${input.template}
+成书主题：${input.theme || '中国纪实人文与时代变迁'}
+章节梗概：
+${input.chapterSummaries.slice(0, 6).join('\n') || '综合人文与纪实作品集'}
+
+请严格按上述 JSON 结构输出 3 套契合本书真实地域与题材的中文装帧底画方案：`
 
   return [
     { role: 'system', content: system },
@@ -321,19 +326,19 @@ export function buildIllustrationArtDirectorPrompts(input: {
   intro: string
   excerpt: string
 }): ChatMessage[] {
-  const system = `You are a book illustrator and art director for a refined Chinese publishing house.
-Distill the provided chapter into ONE cohesive, poetic, publication-grade horizontal illustration prompt (4:3 aspect ratio) in English.
+  const system = `你是一位国内一流人文出版社的资深图书插画艺术总监，负责把一个章节提炼为 1 条供中文文生图模型（豆包 Seedream）直接绘制的横版（4:3）出版插画提示词。
 
-Strict rules:
-1. Extract the single most evocative concrete scene, object, architecture, or human-scale atmosphere directly from the chapter excerpt (do not invent unrelated fantasy elements).
-2. Consistent editorial style: delicate Chinese watercolor + woodblock/lithograph print texture on warm off-white cotton paper, muted archival color palette, natural light, quiet storytelling composition.
-3. NO TEXT, NO SIGNBOARDS WITH READABLE WORDS, NO LOGOS, NO WATERMARKS, NO BORDERS.
-4. Output ONLY the final English image prompt (60~100 words), nothing else.`
+【严格要求】
+1. 紧扣本章真实内容：直接从章节标题、导读与正文节选中提取最具画面感的一个具体场景、时代建筑、生活器物或人情瞬间，忠于真实地域与年代特征，绝不凭空编造奇幻元素或错贴无关地域（如非江南题材绝不画小桥流水乌篷船）。
+2. 统一出版画册质感：中国当代人文出版物插画风格，细腻水彩与套色木刻/石版画质感，温润微黄旧棉纸肌理，低饱和克制的档案色调，柔和自然侧光，安静而有留白的纪实叙事构图。
+3. 绝对无文字：必须明确写明「画面中无任何汉字、无可读招牌店名、无标语、无数字、无边框、无水印」。
+4. 审美克制：拒绝廉价 3D CGI、过度锐化、高饱和网红滤镜。
+5. 仅输出最终那 1 段精炼中文生图提示词（70~120 字），不要输出任何解释、引号或前后缀。`
 
-  const user = `Book: 《${input.workTitle}》 (${input.template})
-Chapter: ${input.chapterNo} ${input.chapterTitle}
-Chapter Intro: ${input.intro}
-Chapter Excerpt:
+  const user = `书名：《${input.workTitle}》（${input.template}）
+章节：${input.chapterNo} ${input.chapterTitle}
+章节导读：${input.intro}
+正文节选：
 ${input.excerpt.slice(0, 1200)}`
 
   return [

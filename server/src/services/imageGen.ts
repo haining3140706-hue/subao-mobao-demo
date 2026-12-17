@@ -14,27 +14,27 @@ export interface GeneratedCover {
 const COVER_STYLES = [
   {
     key: 'v1',
-    name: '水墨巷影',
-    desc: '青灰水巷，留白写意',
+    name: '素纸水墨',
+    desc: '青灰淡墨，留白写意',
     palette: ['#2f3a3d', '#8fa6a0', '#e9e2d4'],
     promptStyle:
-      'Museum-grade Chinese literary book cover background art, minimalist celadon and sumi ink-wash landscape, misty architectural silhouettes along calm water at dawn, generous quiet negative space on upper center for vertical title typography, fine Xuan paper grain, restrained archival palette, strictly no text, no letters, no calligraphy, no watermark, no book mockup',
+      '中国当代人文图书满幅封面底画，青灰与松烟淡墨宣纸写意肌理，晨雾中克制的远山、河岸与本土城市轮廓剪影，画面中上部大面积干净柔和的中深青灰留白便于竖排白色书名排版，博物馆级克制出版美学，画面中绝对无任何汉字、英文字母、印章文字、边框或水印，非立体书样机',
   },
   {
     key: 'v2',
-    name: '朱印报章',
-    desc: '朱砂题签，报纸肌理',
+    name: '朱印典藏',
+    desc: '棉纸版画，朱砂点睛',
     palette: ['#a63d2a', '#d9c9a8', '#2b2620'],
     promptStyle:
-      'Award-winning Chinese non-fiction book jacket background artwork, warm off-white cotton paper and subtle letterpress printmaking texture, understated cinnabar red geometric accent, delicate monochrome woodblock botanical or archival cityscape motif near bottom edge, clean spacious upper-middle composition for typography, strictly no text, no Chinese characters, no watermark, no frame',
+      '中国非虚构纪实图书满幅封面底画，温润深亚麻褐与旧棉纸套色版画肌理，克制的一抹暗朱砂几何色块点缀，画面下方以细腻单色木刻线条呈现时代建筑与档案肌理，中上部留出安静均匀的低对比度空间便于竖排文字排版，画面中绝对无任何汉字、字母、数字、印章文字、边框或水印，非立体书样机',
   },
   {
     key: 'v3',
-    name: '夜园灯影',
-    desc: '靛蓝夜色，暖金灯火',
+    name: '暮色人文',
+    desc: '靛青暮色，暖灯映照',
     palette: ['#1f2a44', '#c8a165', '#ece5d8'],
     promptStyle:
-      'Refined Chinese editorial book cover background illustration, serene deep indigo twilight sky reflected on quiet water, warm amber lantern light glimpsed through distant lattice window or garden pavilion, poetic lithograph texture, calm open upper sky negative space for vertical title, strictly no text, no letters, no watermark, no glossy 3D look',
+      '中国文学画册级满幅封面底画，沉静深靛蓝黄昏暮色与细腻石版画颗粒质感，远景河道街景或窗棂间透出一缕克制的暖琥珀色灯火，画面上方夜空大面积通透安静留白便于竖排白色书名排版，杜绝塑料 3D 光泽与霓虹感，画面中绝对无任何汉字、字母、标牌文字、边框或水印',
   },
 ]
 
@@ -229,7 +229,7 @@ export async function generateWorkCovers(input: {
   const covers: GeneratedCover[] = []
 
   if (config.image.apiKey) {
-    // 两段式装帧：若已配置 DeepSeek，先由装帧艺术总监提炼 3 套专属画面 Prompt
+    // 两段式中文装帧：先由装帧艺术总监结合地域与题材提炼 3 套专属中文画面 Prompt，再并发出图
     const directed = await directCoverArtPrompts({
       workTitle: input.workTitle,
       template: input.template || '新闻作品集',
@@ -237,22 +237,27 @@ export async function generateWorkCovers(input: {
       chapterSummaries: input.chapterSummaries ?? [],
     })
 
-    for (const style of COVER_STYLES) {
-      const prompt =
-        directed?.[style.key] ||
-        `${style.promptStyle}. Editorial book mood inspired by: ${input.workTitle} (${input.theme})`
-      const { buffer, ext } = await callImageProvider(prompt, '768*1024')
-      const stored = await saveUploadedBuffer(input.workId, 'covers', ext, buffer)
-      covers.push({
-        key: style.key,
-        name: style.name,
-        desc: style.desc,
-        palette: style.palette,
-        imageUrl: stored.publicUrl,
-        isAi: true,
+    const generated = await Promise.all(
+      COVER_STYLES.map(async (style) => {
+        const prompt =
+          directed?.prompts?.[style.key] ||
+          `${style.promptStyle}。本书意境紧扣《${input.workTitle}》（主题：${input.theme || '中国人文纪实'}），严禁错贴无关地域元素`
+        const { buffer, ext } = await callImageProvider(prompt, '768*1024')
+        const stored = await saveUploadedBuffer(input.workId, 'covers', ext, buffer)
+        const customName = directed?.names?.[style.key]?.trim().slice(0, 8)
+        const customDesc = directed?.descs?.[style.key]?.trim().slice(0, 20)
+        return {
+          key: style.key,
+          name: customName || style.name,
+          desc: customDesc || style.desc,
+          palette: style.palette,
+          imageUrl: stored.publicUrl,
+          isAi: true,
+        }
       })
-    }
-    return { covers, provider: directed ? `${config.image.provider} + 装帧分镜策划` : config.image.provider }
+    )
+    covers.push(...generated)
+    return { covers, provider: directed ? `${config.image.provider} + 中文装帧分镜策划` : config.image.provider }
   }
 
   for (const style of COVER_STYLES) {
@@ -295,7 +300,7 @@ export async function generateChapterIllustration(input: {
 
     const prompt =
       directed ||
-      `Chinese editorial book chapter illustration, delicate watercolor and woodblock print texture on warm off-white cotton paper, muted archival tones, quiet literary storytelling composition, strictly no text, no readable signs, no watermark. Scene inspired by chapter "${input.chapterTitle}": ${input.intro}`
+      `中国当代人文出版物横版插画，细腻水彩与套色木刻版画肌理，温润旧棉纸底纹，克制低饱和档案色调，自然侧光与安静叙事构图，画面中绝对无任何汉字、可读招牌、边框或水印。画面紧扣《${input.workTitle}》${input.chapterNo}「${input.chapterTitle}」场景：${input.intro}`
     const { buffer, ext } = await callImageProvider(prompt, '1024*768')
     const stored = await saveUploadedBuffer(input.workId, 'illustrations', ext, buffer)
     return {

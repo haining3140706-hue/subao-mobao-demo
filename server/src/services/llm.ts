@@ -440,23 +440,37 @@ export async function proofreadChapterText(input: {
 
 /* ── 4. 装帧艺术总监（两段式生图 Prompt 提炼） ───────────────── */
 
+export interface CoverArtDirectionResult {
+  prompts: Record<string, string>
+  names?: Record<string, string>
+  descs?: Record<string, string>
+}
+
 export async function directCoverArtPrompts(input: {
   workTitle: string
   template: string
   theme: string
   chapterSummaries: string[]
-}): Promise<Record<string, string> | null> {
+}): Promise<CoverArtDirectionResult | null> {
   if (!config.llm.apiKey) return null
   try {
     const raw = await callLlmComplete(buildCoverArtDirectorPrompts(input), {
       temperature: 0.7,
-      maxTokens: 900,
+      maxTokens: 1200,
       jsonMode: true,
     })
     const match = raw.match(/\{[\s\S]*\}/)
-    const parsed = JSON.parse(match ? match[0] : raw) as { prompts?: Record<string, string> }
+    const parsed = JSON.parse(match ? match[0] : raw) as {
+      prompts?: Record<string, string>
+      names?: Record<string, string>
+      descs?: Record<string, string>
+    }
     if (parsed.prompts?.v1 && parsed.prompts?.v2 && parsed.prompts?.v3) {
-      return parsed.prompts
+      return {
+        prompts: parsed.prompts,
+        names: parsed.names,
+        descs: parsed.descs,
+      }
     }
   } catch (err) {
     console.warn('[art-director] Cover prompt refinement skipped:', (err as Error).message)
