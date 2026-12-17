@@ -7,6 +7,7 @@ import {
 import { assetUrl } from '@/lib/asset'
 import { countWords, useDemo } from '@/store/demo'
 import Modal from '@/components/Modal'
+import { CoverTitle } from '@/components/CoverTitle'
 import { buildAnnotatedManuscript } from '@/lib/annotatedDoc'
 import { buildDeliverables, buildManifest, downloadText, makeCtx } from '@/lib/deliverables'
 import { Badge } from '@/components/ui/badge'
@@ -262,9 +263,7 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
                       className="m-zoom-img absolute inset-0 w-full h-full object-cover"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-black/20" />
-                    <span className="writing-vertical font-serif-cn text-base sm:text-lg font-bold relative text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]">
-                      {workTitle}
-                    </span>
+                    <CoverTitle title={workTitle} size="sm" />
                     <span className="absolute bottom-2 right-2 w-5 h-5 rounded-[3px] bg-primary text-primary-foreground text-[10px] font-serif-cn flex items-center justify-center z-10 border border-white/20">
                       {authorSeal}
                     </span>
@@ -672,10 +671,8 @@ export default function Produce({ onOpenReader }: { onOpenReader: () => void }) 
               className="absolute inset-0 w-full h-full object-cover"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-black/15 to-black/25" />
-            <span className="writing-vertical font-serif-cn text-2xl font-bold text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)] relative">
-              {workTitle}
-            </span>
-            <span className="mt-6 text-white/90 text-xs font-serif-cn relative drop-shadow">{workAuthor} 著</span>
+            <CoverTitle title={workTitle} size="lg" />
+            <span className="mt-5 text-white/90 text-xs font-serif-cn relative drop-shadow">{workAuthor} 著</span>
           </div>
 
           <div className="w-64 shrink-0 aspect-[3/4.2] rounded shadow-xl bg-[#fdfaf3] text-[#26211b] p-6 overflow-hidden">

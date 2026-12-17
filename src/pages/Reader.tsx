@@ -276,7 +276,12 @@ export default function Reader({ shareCode, chapter, onSelectChapter, onBack }: 
                 <img src={effectiveCover} alt={`《${effectiveTitle}》封面`} className="absolute inset-0 w-full h-full object-cover" />
                 <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-black/30 to-black/65" />
                 <div className="relative text-[#ede3d2]/85 text-xs tracking-[0.42em] mb-6">苏报墨宝 · 数字作品</div>
-                <h1 className="relative font-serif-cn text-[34px] font-bold text-white leading-snug mb-4 drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]">
+                <h1
+                  className={cn(
+                    'relative font-serif-cn font-bold text-white leading-snug mb-4 drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]',
+                    effectiveTitle.length > 12 ? 'text-2xl' : 'text-[34px]'
+                  )}
+                >
                   {effectiveTitle}
                 </h1>
                 <div className="relative w-10 h-px bg-[#ede3d2]/60 my-4" />

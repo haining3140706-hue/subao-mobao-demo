@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import Seal from '@/components/Seal'
 import Modal from '@/components/Modal'
+import { CoverTitle } from '@/components/CoverTitle'
 import { StepTrail } from '@/components/StepNav'
 import { work } from '@/data/mock'
 import { assetUrl } from '@/lib/asset'
@@ -240,15 +241,15 @@ export default function Dashboard({ onOpenStep }: { onOpenStep: (step: StepId) =
             className="group cursor-pointer m-card-link bg-card border rounded-xl overflow-hidden text-left"
           >
             <div className="flex flex-col sm:flex-row">
-              <div className="w-full h-44 sm:h-auto sm:w-48 shrink-0 relative flex items-center justify-center p-6 overflow-hidden bg-[#26211b]">
+              <div className="w-full h-44 sm:h-auto sm:min-h-[224px] sm:w-44 shrink-0 relative overflow-hidden bg-[#26211b]">
                 <img
                   src={coverImg}
                   alt={`《${workTitle}》作品封面`}
                   className="m-zoom-img absolute inset-0 w-full h-full object-cover opacity-90"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-black/20 to-black/30" />
-                <div className="sm:writing-vertical font-serif-cn text-white text-xl font-bold relative drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)] text-center">
-                  {workTitle}
+                <div className="absolute inset-0 flex items-center justify-center p-5">
+                  <CoverTitle title={workTitle} size="md" responsiveVertical />
                 </div>
                 <div className="absolute bottom-3.5 right-3.5 w-6 h-6 rounded-[3px] bg-primary flex items-center justify-center text-primary-foreground text-[11px] font-serif-cn border border-white/20">
                   {authorBadgeChar}

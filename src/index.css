@@ -100,7 +100,6 @@
   /* 竖排书名 */
   .writing-vertical {
     writing-mode: vertical-rl;
-    letter-spacing: 0.32em;
   }
 
   /* AI 生成 / 改写的正文标识（留痕） */
